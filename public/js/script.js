@@ -1,18 +1,586 @@
 (() => {
-  'use strict'
+  "use strict";
 
-  // Fetch all the forms we want to apply custom Bootstrap validation styles to
-  const forms = document.querySelectorAll('.needs-validation')
+  const GUEST_WISHLIST_KEY = "wl_guest_wishlist";
+  const pageCache = new Map();
+  const CACHE_TTL_MS = 12000;
+  let activeNavAbort = null;
+  let leafletPromise = null;
 
-  // Loop over them and prevent submission
-  Array.from(forms).forEach(form => {
-    form.addEventListener('submit', event => {
-      if (!form.checkValidity()) {
-        event.preventDefault()
-        event.stopPropagation()
+  // Progress bar helpers
+  const progressBar = document.getElementById("wl-progress-bar");
+  let progressTimer = null;
+
+  function startProgress() {
+    if (!progressBar) return;
+    clearTimeout(progressTimer);
+    progressBar.classList.add("active");
+    progressBar.style.width = "25%";
+    progressTimer = setTimeout(() => {
+      progressBar.style.width = "72%";
+    }, 100);
+  }
+
+  function finishProgress() {
+    if (!progressBar) return;
+    clearTimeout(progressTimer);
+    progressBar.style.width = "100%";
+    setTimeout(() => {
+      progressBar.classList.remove("active");
+      setTimeout(() => {
+        if (!progressBar.classList.contains("active")) {
+          progressBar.style.width = "0%";
+        }
+      }, 200);
+    }, 120);
+  }
+
+  function isLoggedIn() {
+    return document.body.dataset.loggedIn === "true";
+  }
+
+  // Toast helper
+  function showToast(message) {
+    const toastEl = document.getElementById("wlToast");
+    const toastBody = document.getElementById("wlToastBody");
+    if (!toastEl || !toastBody || typeof bootstrap === "undefined") return;
+    toastBody.textContent = message;
+    bootstrap.Toast.getOrCreateInstance(toastEl, { delay: 2500 }).show();
+  }
+
+  // Guest wishlist localStorage helpers
+  function getGuestWishlist() {
+    try {
+      const raw = localStorage.getItem(GUEST_WISHLIST_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function setGuestWishlist(ids) {
+    try {
+      localStorage.setItem(GUEST_WISHLIST_KEY, JSON.stringify(ids));
+    } catch {}
+  }
+
+  function syncHeartButtons(id, isSaved) {
+    document
+      .querySelectorAll(`.wl-heart-btn[data-listing-id="${id}"], .wl-heart-btn-inline[data-listing-id="${id}"]`)
+      .forEach((btn) => {
+        btn.classList.toggle("saved", isSaved);
+        const icon = btn.querySelector("i");
+        if (icon) {
+          icon.classList.toggle("fa-solid", isSaved);
+          icon.classList.toggle("fa-regular", !isSaved);
+        }
+        const label = btn.querySelector("span");
+        if (label) {
+          label.textContent = isSaved ? "Saved" : "Save";
+        }
+      });
+  }
+
+  // On-demand Leaflet loader (only when a map exists on the page)
+  function ensureLeaflet() {
+    if (typeof window.L !== "undefined") return Promise.resolve(window.L);
+    if (leafletPromise) return leafletPromise;
+
+    leafletPromise = new Promise((resolve, reject) => {
+      if (!document.querySelector('link[data-wl-leaflet="1"]')) {
+        const css = document.createElement("link");
+        css.rel = "stylesheet";
+        css.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
+        css.dataset.wlLeaflet = "1";
+        document.head.appendChild(css);
       }
 
-      form.classList.add('was-validated')
-    }, false)
-  })
-})()
+      const script = document.createElement("script");
+      script.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
+      script.async = true;
+      script.onload = () => resolve(window.L);
+      script.onerror = reject;
+      document.body.appendChild(script);
+    });
+    return leafletPromise;
+  }
+
+  // Page-specific feature initializer (runs on initial load & after every soft transition)
+  function initPageFeatures() {
+    // 0. Ensure page modals live directly under <body> so they always layer above backdrop
+    const mainEl = document.getElementById("wl-main");
+    if (mainEl) {
+      mainEl.querySelectorAll(".modal").forEach((modalEl) => {
+        if (modalEl.id) {
+          document.querySelectorAll(`body > .wl-page-modal#${modalEl.id}`).forEach((dup) => dup.remove());
+        }
+        modalEl.classList.add("wl-page-modal");
+        document.body.appendChild(modalEl);
+      });
+    }
+
+    // 1. Bootstrap Form Validation
+    document.querySelectorAll(".needs-validation").forEach((form) => {
+      if (form.dataset.wlValidated === "1") return;
+      form.dataset.wlValidated = "1";
+      form.addEventListener(
+        "submit",
+        (event) => {
+          if (!form.checkValidity()) {
+            event.preventDefault();
+            event.stopPropagation();
+          } else if ((form.method || "get").toUpperCase() !== "GET") {
+            pageCache.clear();
+            startProgress();
+          }
+          form.classList.add("was-validated");
+        },
+        false
+      );
+    });
+
+    // 2. Display Total Before/After Taxes Toggle
+    const taxSwitches = [
+      document.getElementById("taxSwitch"),
+      document.getElementById("taxSwitchMobile"),
+    ].filter(Boolean);
+
+    function applyTaxState(includeTax) {
+      taxSwitches.forEach((sw) => {
+        sw.checked = includeTax;
+      });
+      document.querySelectorAll(".wl-price-value").forEach((el) => {
+        const base = Number(el.dataset.basePrice || 0);
+        const taxed = Number(el.dataset.taxPrice || base);
+        const value = includeTax ? taxed : base;
+        el.innerHTML = `&#8377;${value.toLocaleString("en-IN")}`;
+      });
+      document.querySelectorAll(".wl-tax-note").forEach((note) => {
+        note.classList.toggle("d-none", !includeTax);
+      });
+      try {
+        localStorage.setItem("wl_include_tax", includeTax ? "1" : "0");
+      } catch {}
+    }
+
+    if (taxSwitches.length) {
+      let savedTax = false;
+      try {
+        savedTax = localStorage.getItem("wl_include_tax") === "1";
+      } catch {}
+      if (savedTax) applyTaxState(true);
+
+      taxSwitches.forEach((sw) => {
+        sw.addEventListener("change", (e) => applyTaxState(e.target.checked));
+      });
+    }
+
+    // 3. Sync Guest Wishlist Hearts & Hydrate /wishlists page
+    if (!isLoggedIn()) {
+      getGuestWishlist().forEach((id) => syncHeartButtons(id, true));
+    }
+
+    const wishlistPage = document.getElementById("wishlistPage");
+    if (wishlistPage && !isLoggedIn() && Number(wishlistPage.dataset.serverCount || 0) === 0) {
+      const guestIds = getGuestWishlist();
+      const grid = document.getElementById("guestWishlistGrid");
+      const empty = document.getElementById("emptyWishlistState");
+      if (guestIds.length && grid) {
+        fetch(`/listings/api/batch?ids=${encodeURIComponent(guestIds.join(","))}`)
+          .then((r) => r.json())
+          .then(({ listings }) => {
+            if (!listings || !listings.length) return;
+            if (empty) empty.classList.add("d-none");
+            grid.innerHTML = listings
+              .map((item) => {
+                const imgUrl =
+                  (item.image && item.image.url) ||
+                  "https://images.unsplash.com/photo-1625505826533-5c80aca7d157?auto=format&fit=crop&w=800&q=60";
+                const reviews = item.reviews || [];
+                const avg = reviews.length
+                  ? (reviews.reduce((s, r) => s + (r.rating || 0), 0) / reviews.length).toFixed(1)
+                  : "New";
+                return `
+                  <div class="col">
+                    <div class="wl-listing-card h-100">
+                      <div class="wl-card-img-wrap">
+                        <a href="/listings/${item._id}" class="d-block w-100 h-100">
+                          <img src="${imgUrl}" class="wl-card-img" alt="${item.title}" />
+                        </a>
+                        <button type="button" class="wl-heart-btn saved" data-listing-id="${item._id}" aria-label="Remove from wishlist">
+                          <i class="fa-solid fa-heart"></i>
+                        </button>
+                      </div>
+                      <a href="/listings/${item._id}" class="wl-card-link text-decoration-none text-dark d-block mt-2 pt-1">
+                        <div class="d-flex justify-content-between align-items-start gap-2">
+                          <div class="wl-card-location fw-semibold text-truncate">${item.location || ""}, ${item.country || ""}</div>
+                          <div class="wl-card-rating text-nowrap"><i class="fa-solid fa-star"></i> <span>${avg}</span></div>
+                        </div>
+                        <div class="wl-card-subtitle text-muted text-truncate">${item.title}</div>
+                        <div class="wl-card-price mt-1">
+                          <span class="fw-semibold">&#8377;${Number(item.price || 0).toLocaleString("en-IN")}</span>
+                          <span class="text-dark">night</span>
+                        </div>
+                      </a>
+                    </div>
+                  </div>`;
+              })
+              .join("");
+          })
+          .catch(() => {});
+      }
+    }
+
+    // 4. Show Page: Share Button
+    const shareBtn = document.getElementById("shareListingBtn");
+    if (shareBtn) {
+      shareBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(window.location.href);
+          showToast("Listing link copied to clipboard!");
+        } catch {
+          showToast("Share link ready in your address bar");
+        }
+      });
+    }
+
+    // 5. Show Page: Interactive Booking Price Calculator
+    const calc = document.getElementById("bookingCalculator");
+    if (calc) {
+      const rate = Number(calc.dataset.nightlyRate || 0);
+      let bookedRanges = [];
+      try {
+        bookedRanges = JSON.parse(calc.dataset.bookedRanges || "[]");
+      } catch {}
+
+      const checkInEl = document.getElementById("checkIn");
+      const checkOutEl = document.getElementById("checkOut");
+      const nightsEl = document.getElementById("calcNights");
+      const baseEl = document.getElementById("calcBase");
+      const serviceEl = document.getElementById("calcService");
+      const taxesEl = document.getElementById("calcTaxes");
+      const totalEl = document.getElementById("calcTotal");
+      const conflictAlert = document.getElementById("bookingConflictAlert");
+      const reserveBtn = document.getElementById("reserveBtn");
+
+      function updateBookingCalc() {
+        if (!checkInEl || !checkOutEl) return;
+        const inDate = new Date(checkInEl.value);
+        const outDate = new Date(checkOutEl.value);
+
+        if (checkInEl.value) {
+          const nextDay = new Date(inDate);
+          nextDay.setDate(nextDay.getDate() + 1);
+          const minOut = nextDay.toISOString().split("T")[0];
+          checkOutEl.min = minOut;
+          if (!checkOutEl.value || outDate <= inDate) {
+            checkOutEl.value = minOut;
+          }
+        }
+
+        const start = new Date(checkInEl.value);
+        const end = new Date(checkOutEl.value);
+        const diff = Math.round((end - start) / (1000 * 60 * 60 * 24));
+        const nights = diff > 0 ? diff : 1;
+
+        const base = rate * nights;
+        const service = Math.round(base * 0.12);
+        const taxes = Math.round(base * 0.18);
+        const total = base + service + taxes;
+
+        if (nightsEl) nightsEl.textContent = String(nights);
+        if (baseEl) baseEl.innerHTML = `&#8377;${base.toLocaleString("en-IN")}`;
+        if (serviceEl) serviceEl.innerHTML = `&#8377;${service.toLocaleString("en-IN")}`;
+        if (taxesEl) taxesEl.innerHTML = `&#8377;${taxes.toLocaleString("en-IN")}`;
+        if (totalEl) totalEl.innerHTML = `&#8377;${total.toLocaleString("en-IN")}`;
+
+        const hasConflict = bookedRanges.some((r) => {
+          const bStart = new Date(r.checkIn);
+          const bEnd = new Date(r.checkOut);
+          return start < bEnd && end > bStart;
+        });
+        if (conflictAlert) conflictAlert.classList.toggle("d-none", !hasConflict);
+        if (reserveBtn) reserveBtn.disabled = hasConflict;
+      }
+
+      if (checkInEl && checkOutEl) {
+        checkInEl.addEventListener("change", updateBookingCalc);
+        checkOutEl.addEventListener("change", updateBookingCalc);
+        updateBookingCalc();
+      }
+    }
+
+    // 6. Show Page: Lazy Interactive Leaflet Map
+    const mapEl = document.getElementById("listing-map");
+    if (mapEl && !mapEl.dataset.wlMapInit) {
+      mapEl.dataset.wlMapInit = "1";
+      const latAttr = parseFloat(mapEl.dataset.lat);
+      const lngAttr = parseFloat(mapEl.dataset.lng);
+      const locationText = mapEl.dataset.location || "";
+      const titleText = mapEl.dataset.title || "Exact location provided after booking";
+
+      ensureLeaflet()
+        .then((L) => {
+          if (!document.body.contains(mapEl)) return;
+          function renderMap(lat, lng) {
+            const map = L.map(mapEl, { scrollWheelZoom: false }).setView([lat, lng], 12);
+            L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+              maxZoom: 18,
+              attribution: "&copy; OpenStreetMap contributors",
+            }).addTo(map);
+
+            L.circle([lat, lng], {
+              color: "#ff385c",
+              fillColor: "#ff385c",
+              fillOpacity: 0.18,
+              radius: 1800,
+            }).addTo(map);
+
+            const pinIcon = L.divIcon({
+              className: "wl-map-pin",
+              html: '<div style="width:42px;height:42px;border-radius:50%;background:#ff385c;color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 12px rgba(0,0,0,0.3);border:3px solid #fff;"><i class="fa-solid fa-house"></i></div>',
+              iconSize: [42, 42],
+              iconAnchor: [21, 21],
+            });
+
+            L.marker([lat, lng], { icon: pinIcon })
+              .addTo(map)
+              .bindPopup(`<strong>${titleText}</strong><br>${locationText}`);
+          }
+
+          if (!Number.isNaN(latAttr) && !Number.isNaN(lngAttr)) {
+            renderMap(latAttr, lngAttr);
+          } else if (locationText) {
+            fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(locationText)}`)
+              .then((r) => r.json())
+              .then((results) => {
+                if (results && results[0]) {
+                  renderMap(parseFloat(results[0].lat), parseFloat(results[0].lon));
+                } else {
+                  renderMap(20.5937, 78.9629);
+                }
+              })
+              .catch(() => renderMap(20.5937, 78.9629));
+          }
+        })
+        .catch(() => {});
+    }
+  }
+
+  // Cleanup any open Bootstrap modals/backdrops/collapses before swapping DOM
+  function cleanupOverlays() {
+    document.querySelectorAll(".modal").forEach((m) => {
+      if (typeof bootstrap !== "undefined") {
+        const inst = bootstrap.Modal.getInstance(m);
+        if (inst) {
+          try { inst.dispose(); } catch {}
+        }
+      }
+      m.classList.remove("show");
+      m.style.display = "none";
+    });
+    document.querySelectorAll("body > .wl-page-modal").forEach((m) => m.remove());
+    document.querySelectorAll(".modal-backdrop").forEach((b) => b.remove());
+    document.body.classList.remove("modal-open");
+    document.body.style.removeProperty("overflow");
+    document.body.style.removeProperty("padding-right");
+
+    const collapseEl = document.getElementById("wlSubnavCollapse");
+    if (collapseEl && collapseEl.classList.contains("show") && typeof bootstrap !== "undefined") {
+      const inst = bootstrap.Collapse.getInstance(collapseEl);
+      if (inst) inst.hide();
+    }
+  }
+
+  async function fetchPageHtml(url, signal) {
+    const cached = pageCache.get(url);
+    if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
+      return cached.html;
+    }
+    const res = await fetch(url, {
+      method: "GET",
+      headers: { "X-Requested-With": "wl-nav" },
+      signal,
+    });
+    const contentType = res.headers.get("content-type") || "";
+    if (!contentType.includes("text/html")) {
+      throw new Error("Non-HTML response");
+    }
+    const html = await res.text();
+    pageCache.set(url, { html, ts: Date.now() });
+    return html;
+  }
+
+  async function navigateTo(targetUrl, pushState = true) {
+    const urlObj = new URL(targetUrl, window.location.origin);
+    const fullUrl = urlObj.pathname + urlObj.search;
+
+    if (activeNavAbort) activeNavAbort.abort();
+    activeNavAbort = new AbortController();
+
+    const mainEl = document.getElementById("wl-main");
+    startProgress();
+    if (mainEl) mainEl.classList.add("wl-loading");
+
+    try {
+      const html = await fetchPageHtml(fullUrl, activeNavAbort.signal);
+      const parsed = new DOMParser().parseFromString(html, "text/html");
+      const newMain = parsed.getElementById("wl-main");
+      const newHeader = parsed.querySelector("header.wl-header");
+      const curHeader = document.querySelector("header.wl-header");
+
+      if (!newMain || !mainEl) {
+        window.location.href = targetUrl;
+        return;
+      }
+
+      cleanupOverlays();
+
+      document.title = parsed.title || document.title;
+      document.body.dataset.loggedIn = parsed.body.dataset.loggedIn || "false";
+
+      if (newHeader && curHeader) {
+        curHeader.replaceWith(newHeader);
+      }
+
+      mainEl.innerHTML = newMain.innerHTML;
+      mainEl.classList.remove("wl-loading", "wl-page-enter");
+      void mainEl.offsetWidth; // trigger smooth entrance animation
+      mainEl.classList.add("wl-page-enter");
+
+      if (pushState) {
+        history.pushState({ wlUrl: fullUrl + urlObj.hash }, "", fullUrl + urlObj.hash);
+      }
+
+      initPageFeatures();
+
+      if (urlObj.hash) {
+        const target = document.querySelector(urlObj.hash);
+        if (target) target.scrollIntoView({ behavior: "smooth" });
+      } else {
+        window.scrollTo({ top: 0, behavior: "instant" });
+      }
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+      window.location.href = targetUrl;
+    } finally {
+      finishProgress();
+    }
+  }
+
+  // Hover prefetch for snappy transitions
+  document.addEventListener(
+    "pointerenter",
+    (e) => {
+      if (!e.target || typeof e.target.closest !== "function") return;
+      const link = e.target.closest("a[href]");
+      if (!link) return;
+      if (link.target === "_blank" || link.hasAttribute("download")) return;
+      const href = link.getAttribute("href");
+      if (!href || href.startsWith("#") || href.startsWith("mailto:") || href.startsWith("tel:")) return;
+      const url = new URL(link.href, window.location.origin);
+      if (url.origin !== window.location.origin || url.pathname === "/logout") return;
+      const key = url.pathname + url.search;
+      const cached = pageCache.get(key);
+      if (!cached || Date.now() - cached.ts >= CACHE_TTL_MS) {
+        fetchPageHtml(key).catch(() => {});
+      }
+    },
+    true
+  );
+
+  // Global Click Delegation (Wishlist Hearts + Smooth Soft Navigation)
+  document.addEventListener("click", async (e) => {
+    const heartBtn = e.target.closest(".wl-heart-btn, .wl-heart-btn-inline");
+    if (heartBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+
+      const id = heartBtn.dataset.listingId;
+      if (!id) return;
+      pageCache.clear();
+
+      if (isLoggedIn()) {
+        try {
+          const res = await fetch(`/listings/${id}/wishlist`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+          });
+          const data = await res.json();
+          if (res.ok && !data.guest) {
+            syncHeartButtons(id, data.wishlisted);
+            showToast(data.wishlisted ? "Saved to your wishlist" : "Removed from wishlist");
+          }
+        } catch {
+          showToast("Could not update wishlist");
+        }
+      } else {
+        const list = getGuestWishlist();
+        const idx = list.indexOf(id);
+        const saved = idx === -1;
+        if (saved) list.push(id);
+        else list.splice(idx, 1);
+        setGuestWishlist(list);
+        syncHeartButtons(id, saved);
+        showToast(saved ? "Saved to your wishlist" : "Removed from wishlist");
+
+        const wishlistPage = document.getElementById("wishlistPage");
+        if (wishlistPage && !saved) {
+          const col = heartBtn.closest(".col");
+          if (col) col.remove();
+          const grid = document.getElementById("guestWishlistGrid");
+          const empty = document.getElementById("emptyWishlistState");
+          if (grid && empty && grid.children.length === 0) {
+            empty.classList.remove("d-none");
+          }
+        }
+      }
+      return;
+    }
+
+    // Soft navigation for internal links
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const link = e.target.closest("a[href]");
+    if (!link) return;
+    if (link.target === "_blank" || link.hasAttribute("download") || link.dataset.noSoftNav === "1") return;
+    const rawHref = link.getAttribute("href");
+    if (!rawHref || rawHref.startsWith("#") || rawHref.startsWith("mailto:") || rawHref.startsWith("tel:")) return;
+
+    const url = new URL(link.href, window.location.origin);
+    if (url.origin !== window.location.origin || url.pathname === "/logout") return;
+    if (url.pathname === window.location.pathname && url.search === window.location.search && url.hash) return;
+
+    e.preventDefault();
+    navigateTo(url.href, true);
+  });
+
+  // Smooth GET form navigation (Search pill & Filters modal) + progress on POST forms
+  document.addEventListener("submit", (e) => {
+    const form = e.target;
+    if (!form || form.tagName !== "FORM") return;
+    const method = (form.getAttribute("method") || "GET").toUpperCase();
+    if (method === "GET") {
+      e.preventDefault();
+      const action = form.getAttribute("action") || window.location.pathname;
+      const params = new URLSearchParams(new FormData(form));
+      // Strip empty parameters for cleaner URLs
+      for (const [k, v] of [...params.entries()]) {
+        if (!String(v).trim()) params.delete(k);
+      }
+      const query = params.toString();
+      navigateTo(action + (query ? `?${query}` : ""), true);
+    } else {
+      pageCache.clear();
+      if (!form.classList.contains("needs-validation") || form.checkValidity()) {
+        startProgress();
+      }
+    }
+  });
+
+  window.addEventListener("popstate", () => {
+    navigateTo(window.location.href, false);
+  });
+
+  initPageFeatures();
+})();

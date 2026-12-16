@@ -1,23 +1,146 @@
-<nav class="navbar navbar-expand-md bg-body-light border-bottom sticky-top ">
-  <div class="container-fluid">
-    <a class="navbar-brand" href="/"><i class="fa-regular fa-compass"></i></a>
-    <button class="navbar-toggler"
-     type="button" 
-     data-bs-toggle="collapse"
-      data-bs-target="#navbarNavAltMarkup">
-      <span class="navbar-toggler-icon"></span>
-    </button>
-    <div class="collapse navbar-collapse" id="navbarNavAltMarkup">
-      <div class="navbar-nav">
-        <a class="nav-link" href="/">Home</a>
-        
-          <a class="nav-link" href="/listings">All Listings</a>
-        
-  
-  <a class="nav-link" href="/listings/new">Add new Listing</a>
+<% const pathNow = typeof currentPath !== 'undefined' ? currentPath : '/listings'; %>
+<header class="wl-header sticky-top bg-white border-bottom">
+  <!-- Top Row: Brand + Centered Search Destinations -->
+  <nav class="navbar navbar-expand-md wl-navbar py-2">
+    <div class="container-xl d-flex align-items-center justify-content-between gap-3">
+      <!-- Brand -->
+      <a class="navbar-brand wl-brand d-flex align-items-center gap-2 m-0" href="/listings">
+        <i class="fa-regular fa-compass wl-brand-icon"></i>
+        <span class="wl-brand-text">wanderlust</span>
+      </a>
 
-        
+      <!-- Center Pill Search -->
+      <form class="wl-search-pill d-none d-md-flex align-items-center mx-auto" action="/listings" method="GET" role="search">
+        <% if (activeCategory) { %>
+          <input type="hidden" name="category" value="<%= activeCategory %>">
+        <% } %>
+        <div class="wl-search-segment wl-search-where">
+          <input
+            type="text"
+            name="q"
+            class="wl-search-input"
+            placeholder="Search destinations, villas, cities..."
+            value="<%= typeof searchQuery !== 'undefined' ? searchQuery : '' %>"
+            aria-label="Search destinations"
+          />
+        </div>
+        <span class="wl-search-divider"></span>
+        <div class="wl-search-segment wl-search-guests">
+          <select name="guests" class="wl-search-select" aria-label="Guests">
+            <option value="">Add guests</option>
+            <% for (let g = 2; g <= 10; g += 2) { %>
+              <option value="<%= g %>" <%= (typeof filters !== 'undefined' && String(filters.guests) === String(g)) ? 'selected' : '' %>>
+                <%= g %>+ guests
+              </option>
+            <% } %>
+          </select>
+        </div>
+        <button type="submit" class="wl-search-btn" aria-label="Search">
+          <i class="fa-solid fa-magnifying-glass"></i>
+        </button>
+      </form>
+
+      <!-- Right Balance / User Status -->
+      <div class="d-flex align-items-center gap-2 wl-header-right justify-content-end">
+        <% if (currUser) { %>
+          <span class="wl-user-badge d-none d-md-inline-flex align-items-center gap-2">
+            <span class="wl-avatar wl-avatar-active"><%= currUser.username.charAt(0).toUpperCase() %></span>
+            <span class="small fw-semibold text-dark">@<%= currUser.username %></span>
+          </span>
+        <% } else { %>
+          <span class="d-none d-md-inline-flex align-items-center gap-1 small text-muted fw-medium">
+            <i class="fa-solid fa-globe"></i> INR &#8377;
+          </span>
+        <% } %>
+        <button
+          class="navbar-toggler border rounded-pill px-3 py-1"
+          type="button"
+          data-bs-toggle="collapse"
+          data-bs-target="#wlSubnavCollapse"
+          aria-controls="wlSubnavCollapse"
+          aria-expanded="false"
+          aria-label="Toggle navigation"
+        >
+          <i class="fa-solid fa-bars fs-6 text-dark"></i>
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Mobile Search Bar -->
+  <div class="container-xl d-md-none pb-2">
+    <form class="wl-search-pill-mobile d-flex align-items-center" action="/listings" method="GET">
+      <i class="fa-solid fa-magnifying-glass text-dark ms-3 me-2"></i>
+      <input
+        type="text"
+        name="q"
+        class="wl-search-input flex-grow-1"
+        placeholder="Search destinations..."
+        value="<%= typeof searchQuery !== 'undefined' ? searchQuery : '' %>"
+      />
+      <button type="submit" class="wl-search-btn-sm me-1">Search</button>
+    </form>
+  </div>
+
+  <!-- Sub-Navbar Directly Below Search Destinations -->
+  <div class="wl-subnav border-top">
+    <div class="container-xl">
+      <div class="collapse navbar-collapse d-md-flex justify-content-center" id="wlSubnavCollapse">
+        <ul class="wl-subnav-list list-unstyled d-flex flex-column flex-md-row align-items-md-center justify-content-center gap-1 gap-md-2 m-0 py-2">
+          <li>
+            <a class="wl-subnav-link <%= pathNow === '/listings' ? 'active' : '' %>" href="/listings">
+              <i class="fa-regular fa-compass"></i>
+              <span>Explore</span>
+            </a>
+          </li>
+          <li>
+            <a class="wl-subnav-link <%= pathNow.startsWith('/trips') ? 'active' : '' %>" href="/trips">
+              <i class="fa-solid fa-suitcase-rolling"></i>
+              <span>Trips</span>
+            </a>
+          </li>
+          <li>
+            <a class="wl-subnav-link <%= pathNow.startsWith('/wishlists') ? 'active' : '' %>" href="/wishlists">
+              <i class="fa-regular fa-heart"></i>
+              <span>Wishlists</span>
+            </a>
+          </li>
+          <li>
+            <a class="wl-subnav-link <%= pathNow === '/listings/new' ? 'active' : '' %>" href="/listings/new">
+              <i class="fa-solid fa-house-chimney-medical"></i>
+              <span>Host your home</span>
+            </a>
+          </li>
+
+          <li class="wl-subnav-sep d-none d-md-inline-block" aria-hidden="true"></li>
+
+          <% if (currUser) { %>
+            <li class="d-md-none px-2 py-1 small fw-semibold text-muted">
+              Signed in as @<%= currUser.username %>
+            </li>
+            <li>
+              <form action="/logout" method="POST" class="m-0">
+                <button type="submit" class="wl-subnav-link wl-subnav-logout border-0 bg-transparent w-100 text-start">
+                  <i class="fa-solid fa-arrow-right-from-bracket"></i>
+                  <span>Log out</span>
+                </button>
+              </form>
+            </li>
+          <% } else { %>
+            <li>
+              <a class="wl-subnav-link <%= pathNow === '/login' ? 'active' : '' %>" href="/login">
+                <i class="fa-regular fa-user"></i>
+                <span>Log in</span>
+              </a>
+            </li>
+            <li>
+              <a class="wl-subnav-cta <%= pathNow === '/signup' ? 'active' : '' %>" href="/signup">
+                <span>Sign up</span>
+              </a>
+            </li>
+          <% } %>
+        </ul>
       </div>
     </div>
   </div>
-</nav>
+</header>

@@ -1,62 +1,133 @@
-const express = require('express');
+const express = require("express");
 const app = express();
-const mongoose = require('mongoose');
-const Listing = require('./models/listing.js');
+const mongoose = require("mongoose");
 const path = require("path");
 const methodOverride = require("method-override");
-const ejsMate = require('ejs-mate');
+const ejsMate = require("ejs-mate");
 
 const ExpressError = require("./utils/ExpressError.js");
+const { attachLocals } = require("./utils/auth.js");
+const { inferCategory } = require("./utils/constants.js");
+const Listing = require("./models/listing.js");
+const seedData = require("./init/data.js");
 
+const listingsRouter = require("./routes/listing.js");
+const reviewsRouter = require("./routes/review.js");
+const bookingsRouter = require("./routes/booking.js");
+const usersRouter = require("./routes/user.js");
 
+const MONGO_URL = process.env.MONGO_URL || "mongodb://127.0.0.1:27017/wanderlust";
 
-const listings = require("./routes/listing.js");
-const reviews = require("./routes/review.js");
+async function syncSeedMetadata() {
+  const count = await Listing.countDocuments();
+  if (count === 0) {
+    await Listing.insertMany(seedData.data);
+    console.log(`Seeded ${seedData.data.length} sample listings`);
+    return;
+  }
 
+  // Non-destructive backfill for pre-existing listings lacking stay metadata
+  const seedByTitle = new Map(seedData.data.map((item) => [item.title, item]));
+  const docs = await Listing.find({});
 
-// MongoDB connection
-const MONGO_URL = "mongodb://127.0.0.1:27017/wanderlust";
-
-main().then(() => {
-    console.log("Connected to MongoDB");
-}).catch((err) => {
-    console.log("MongoDB Connection Error:", err);
-});
-
-async function main() {
-    await mongoose.connect(MONGO_URL);
+  for (const doc of docs) {
+    const match = seedByTitle.get(doc.title);
+    let changed = false;
+    if (match) {
+      if (!doc.category || (doc.category === "Trending" && match.category !== "Trending")) {
+        doc.category = match.category;
+        changed = true;
+      }
+      if (!doc.geometry || doc.geometry.lat == null) {
+        doc.geometry = match.geometry;
+        changed = true;
+      }
+      if (!doc.amenities || doc.amenities.length === 0) {
+        doc.amenities = match.amenities;
+        changed = true;
+      }
+      if (!doc.hostName) { doc.hostName = match.hostName; changed = true; }
+      if (!doc.maxGuests) { doc.maxGuests = match.maxGuests; changed = true; }
+      if (!doc.bedrooms) { doc.bedrooms = match.bedrooms; changed = true; }
+      if (!doc.beds) { doc.beds = match.beds; changed = true; }
+      if (!doc.bathrooms) { doc.bathrooms = match.bathrooms; changed = true; }
+    } else if (!doc.category) {
+      doc.category = inferCategory(doc);
+      changed = true;
+    }
+    if (changed) await doc.save();
+  }
 }
 
+async function main() {
+  await mongoose.connect(MONGO_URL);
+  console.log("Connected to MongoDB");
+  await syncSeedMetadata();
+}
+
+main().catch((err) => {
+  console.log("MongoDB Connection Error:", err);
+});
+
 // Setup view engine and middlewares
-app.engine('ejs', ejsMate);
+app.engine("ejs", ejsMate);
 app.set("view engine", "ejs");
 app.set("views", path.join(__dirname, "views"));
 app.use(express.urlencoded({ extended: true }));
+app.use(express.json());
 app.use(methodOverride("_method"));
 app.use(express.static(path.join(__dirname, "public")));
+app.use(attachLocals);
 
-// Root route
+// Root route -> Listings home
 app.get("/", (req, res) => {
-    res.send("Hi, I am root");
+  res.redirect("/listings");
 });
 
+app.use("/listings", listingsRouter);
+app.use("/listings/:id/reviews", reviewsRouter);
+app.use("/", bookingsRouter);
+app.use("/", usersRouter);
 
-app.use("/listings", listings);
-app.use("/listings/:id/reviews", reviews);
+app.get("/privacy", (req, res) => {
+  res.render("error.ejs", {
+    statusCode: 200,
+    title: "Privacy Policy",
+    message: "Wanderlust respects your privacy. Demo accounts, wishlists, and bookings are stored locally in your connected MongoDB instance.",
+    isInfo: true,
+  });
+});
 
+app.get("/terms", (req, res) => {
+  res.render("error.ejs", {
+    statusCode: 200,
+    title: "Terms of Service",
+    message: "Wanderlust is a hospitality marketplace showcase for exploring stays, posting reviews, and simulating reservations.",
+    isInfo: true,
+  });
+});
 
-//404 handler
+// 404 handler
 app.all("/{*path}", (req, res, next) => {
-    next(new ExpressError(404, "Page Not Found"));
+  next(new ExpressError(404, "Page Not Found"));
 });
 
 app.use((err, req, res, next) => {
-    const statusCode = err.statusCode || 500;
-    const message = err.message || "Something went wrong!";
-    res.status(statusCode).send(message);
+  const statusCode = err.statusCode || 500;
+  const message = err.message || "Something went wrong!";
+  res.status(statusCode).render("error.ejs", {
+    statusCode,
+    title: statusCode === 404 ? "We can't seem to find that page" : "Something went wrong",
+    message,
+    isInfo: false,
+  });
 });
 
-// Start server
-app.listen(8080, () => {
-    console.log(" server is listening to port 8080");
-});
+const PORT = process.env.PORT || 8080;
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(`Server is listening to port ${PORT}`);
+  });
+}
+
+module.exports = app;

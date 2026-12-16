@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>WanderLust</title>
+    <title>WanderLust | Holiday rentals, cabins, beach houses &amp; more</title>
 
     <!-- Bootstrap CSS -->
     <link 
@@ -22,17 +22,31 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&display=swap" rel="stylesheet">
 
-    <!-- Your Custom CSS (placed last to override Bootstrap) -->
+    <!-- Custom CSS -->
     <link rel="stylesheet" href="/css/style.css">
 </head>
-<body>
+<body class="d-flex flex-column min-vh-100" data-logged-in="<%= currUser ? 'true' : 'false' %>">
+    <!-- Top Smooth Navigation Progress Bar -->
+    <div id="wl-progress-bar" aria-hidden="true"></div>
+
     <%- include("../includes/navbar.ejs") %>
 
-    <div class="container-fluid ps-4">
+    <main id="wl-main" class="flex-grow-1 wl-page-enter">
+        <%- include("../includes/flash.ejs") %>
         <%- body %>
-    </div>
+    </main>
 
     <%- include("../includes/footer.ejs") %>
+
+    <!-- Toast Container for Wishlist / Share feedback -->
+    <div class="toast-container position-fixed bottom-0 end-0 p-3" style="z-index: 1080;">
+      <div id="wlToast" class="toast align-items-center text-bg-dark border-0 rounded-3" role="alert" aria-live="assertive" aria-atomic="true">
+        <div class="d-flex">
+          <div class="toast-body fw-medium" id="wlToastBody">Saved to wishlist</div>
+          <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button>
+        </div>
+      </div>
+    </div>
 
     <!-- Bootstrap JS Bundle -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.6/dist/js/bootstrap.bundle.min.js"
@@ -41,4 +55,3 @@
     <script src="/js/script.js"></script>
 </body>
 </html>
-

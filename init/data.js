@@ -349,4 +349,41 @@ const sampleListings = [
   },
 ];
 
-module.exports = { data: sampleListings };
+const enrichment = [
+  { category: "Beachfront", maxGuests: 4, bedrooms: 2, beds: 2, bathrooms: 2, hostName: "Elena", geometry: { lat: 34.0259, lng: -118.7798 }, amenities: ["Fast Wifi", "Beach access", "Kitchen", "Patio or balcony", "Free parking", "Self check-in"] },
+  { category: "Iconic Cities", maxGuests: 3, bedrooms: 1, beds: 2, bathrooms: 1, hostName: "Marcus", geometry: { lat: 40.7128, lng: -74.0060 }, amenities: ["Fast Wifi", "Kitchen", "Air conditioning", "Dedicated workspace", "TV", "Self check-in"] },
+  { category: "Mountains", maxGuests: 6, bedrooms: 3, beds: 4, bathrooms: 2, hostName: "Clara", geometry: { lat: 39.1911, lng: -106.8175 }, amenities: ["Fast Wifi", "Mountain view", "Kitchen", "Free parking", "Washer", "Patio or balcony"] },
+  { category: "Castles", maxGuests: 8, bedrooms: 4, beds: 5, bathrooms: 3.5, hostName: "Lorenzo", geometry: { lat: 43.7696, lng: 11.2558 }, amenities: ["Fast Wifi", "Pool", "Kitchen", "Patio or balcony", "Free parking", "Air conditioning"] },
+  { category: "Camping", maxGuests: 2, bedrooms: 1, beds: 1, bathrooms: 1, hostName: "Noah", geometry: { lat: 45.5152, lng: -122.6784 }, amenities: ["Fast Wifi", "Patio or balcony", "Free parking", "Self check-in", "Kitchen"] },
+  { category: "Beachfront", maxGuests: 4, bedrooms: 2, beds: 2, bathrooms: 2, hostName: "Sofia", geometry: { lat: 21.1619, lng: -86.8515 }, amenities: ["Fast Wifi", "Beach access", "Pool", "Air conditioning", "Kitchen", "Patio or balcony"] },
+  { category: "Boats", maxGuests: 5, bedrooms: 2, beds: 3, bathrooms: 1.5, hostName: "Liam", geometry: { lat: 39.0968, lng: -120.0324 }, amenities: ["Fast Wifi", "Mountain view", "Kitchen", "Free parking", "Patio or balcony"] },
+  { category: "Iconic Cities", maxGuests: 4, bedrooms: 2, beds: 2, bathrooms: 2, hostName: "Chloe", geometry: { lat: 34.0522, lng: -118.2437 }, amenities: ["Fast Wifi", "Air conditioning", "Dedicated workspace", "TV", "Kitchen", "Free parking"] },
+  { category: "Arctic", maxGuests: 6, bedrooms: 3, beds: 4, bathrooms: 3, hostName: "Lukas", geometry: { lat: 46.0961, lng: 7.2286 }, amenities: ["Fast Wifi", "Mountain view", "Kitchen", "Washer", "Free parking", "Self check-in"] },
+  { category: "Camping", maxGuests: 4, bedrooms: 2, beds: 2, bathrooms: 2, hostName: "Amina", geometry: { lat: -2.3333, lng: 34.8333 }, amenities: ["Patio or balcony", "Free parking", "Self check-in", "Dedicated workspace"] },
+  { category: "Boats", maxGuests: 4, bedrooms: 2, beds: 2, bathrooms: 1, hostName: "Bram", geometry: { lat: 52.3676, lng: 4.9041 }, amenities: ["Fast Wifi", "Kitchen", "Dedicated workspace", "TV", "Washer"] },
+  { category: "Beachfront", maxGuests: 10, bedrooms: 5, beds: 6, bathrooms: 5, hostName: "Kailani", geometry: { lat: -17.7134, lng: 178.0650 }, amenities: ["Fast Wifi", "Beach access", "Pool", "Air conditioning", "Kitchen", "Patio or balcony"] },
+  { category: "Farms", maxGuests: 4, bedrooms: 2, beds: 2, bathrooms: 1.5, hostName: "Oliver", geometry: { lat: 51.8330, lng: -1.8433 }, amenities: ["Fast Wifi", "Kitchen", "Free parking", "Patio or balcony", "Washer"] },
+  { category: "Rooms", maxGuests: 4, bedrooms: 2, beds: 2, bathrooms: 2, hostName: "Hannah", geometry: { lat: 42.3601, lng: -71.0589 }, amenities: ["Fast Wifi", "Kitchen", "Air conditioning", "TV", "Dedicated workspace", "Washer"] },
+  { category: "Amazing Pools", maxGuests: 4, bedrooms: 2, beds: 2, bathrooms: 2, hostName: "Made", geometry: { lat: -8.3405, lng: 115.0920 }, amenities: ["Fast Wifi", "Pool", "Beach access", "Air conditioning", "Kitchen", "Patio or balcony"] },
+  { category: "Mountains", maxGuests: 4, bedrooms: 2, beds: 3, bathrooms: 1, hostName: "Ethan", geometry: { lat: 51.1784, lng: -115.5708 }, amenities: ["Fast Wifi", "Mountain view", "Kitchen", "Free parking", "Self check-in"] },
+  { category: "Iconic Cities", maxGuests: 2, bedrooms: 1, beds: 1, bathrooms: 1, hostName: "Mateo", geometry: { lat: 25.7617, lng: -80.1918 }, amenities: ["Fast Wifi", "Air conditioning", "Pool", "TV", "Self check-in"] },
+  { category: "Amazing Pools", maxGuests: 6, bedrooms: 3, beds: 3, bathrooms: 3, hostName: "Niran", geometry: { lat: 7.8804, lng: 98.3923 }, amenities: ["Fast Wifi", "Pool", "Air conditioning", "Kitchen", "Patio or balcony", "Free parking"] },
+  { category: "Castles", maxGuests: 12, bedrooms: 6, beds: 8, bathrooms: 5, hostName: "Callum", geometry: { lat: 57.4778, lng: -4.2247 }, amenities: ["Fast Wifi", "Kitchen", "Free parking", "Mountain view", "Washer"] },
+  { category: "Domes", maxGuests: 6, bedrooms: 3, beds: 3, bathrooms: 3.5, hostName: "Zayd", geometry: { lat: 25.2048, lng: 55.2708 }, amenities: ["Fast Wifi", "Pool", "Air conditioning", "Kitchen", "Free parking", "TV"] },
+  { category: "Mountains", maxGuests: 4, bedrooms: 2, beds: 2, bathrooms: 1, hostName: "Wyatt", geometry: { lat: 46.8797, lng: -110.3626 }, amenities: ["Fast Wifi", "Mountain view", "Kitchen", "Free parking", "Patio or balcony"] },
+  { category: "Beachfront", maxGuests: 6, bedrooms: 3, beds: 4, bathrooms: 3, hostName: "Nikos", geometry: { lat: 37.4467, lng: 25.3289 }, amenities: ["Fast Wifi", "Beach access", "Pool", "Air conditioning", "Kitchen", "Patio or balcony"] },
+  { category: "Camping", maxGuests: 2, bedrooms: 1, beds: 1, bathrooms: 1, hostName: "Camila", geometry: { lat: 10.4678, lng: -84.6427 }, amenities: ["Fast Wifi", "Patio or balcony", "Self check-in", "Kitchen"] },
+  { category: "Rooms", maxGuests: 4, bedrooms: 2, beds: 2, bathrooms: 2, hostName: "Grace", geometry: { lat: 32.7765, lng: -79.9311 }, amenities: ["Fast Wifi", "Air conditioning", "Kitchen", "Patio or balcony", "Free parking", "Washer"] },
+  { category: "Iconic Cities", maxGuests: 3, bedrooms: 1, beds: 2, bathrooms: 1, hostName: "Kenji", geometry: { lat: 35.6762, lng: 139.6503 }, amenities: ["Fast Wifi", "Air conditioning", "Dedicated workspace", "TV", "Washer", "Self check-in"] },
+  { category: "Farms", maxGuests: 5, bedrooms: 2, beds: 3, bathrooms: 1.5, hostName: "Emma", geometry: { lat: 44.1644, lng: -71.4325 }, amenities: ["Fast Wifi", "Kitchen", "Free parking", "Patio or balcony", "Mountain view"] },
+  { category: "Amazing Pools", maxGuests: 2, bedrooms: 1, beds: 1, bathrooms: 1.5, hostName: "Ayaan", geometry: { lat: 3.2028, lng: 73.2207 }, amenities: ["Fast Wifi", "Beach access", "Pool", "Air conditioning", "Patio or balcony"] },
+  { category: "Arctic", maxGuests: 8, bedrooms: 4, beds: 5, bathrooms: 4, hostName: "Freya", geometry: { lat: 39.1911, lng: -106.8175 }, amenities: ["Fast Wifi", "Mountain view", "Kitchen", "Free parking", "Washer", "TV"] },
+  { category: "Trending", maxGuests: 6, bedrooms: 3, beds: 3, bathrooms: 2.5, hostName: "Diego", geometry: { lat: 9.7489, lng: -83.7534 }, amenities: ["Fast Wifi", "Beach access", "Kitchen", "Patio or balcony", "Free parking", "Self check-in"] },
+];
+
+const enrichedListings = sampleListings.map((item, idx) => ({
+  ...item,
+  ...(enrichment[idx] || {}),
+}));
+
+module.exports = { data: enrichedListings };

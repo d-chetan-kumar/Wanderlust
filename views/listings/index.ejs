@@ -1,23 +1,206 @@
-<% layout("layouts/boilerplate") %>    
+<% layout("layouts/boilerplate") %>
 
+<!-- Main Listings Container -->
+<div class="container-xl py-4">
+  <!-- Toolbar: Active Filters, Filters Modal Trigger & Tax Toggle -->
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <% if (filters.q || filters.category || filters.minPrice || filters.maxPrice || filters.guests) { %>
+        <span class="text-muted small me-1">Showing <strong><%= allListings.length %></strong> stay<%= allListings.length === 1 ? '' : 's' %></span>
+        <% if (filters.q) { %>
+          <span class="badge rounded-pill text-bg-light border px-3 py-2">Search: "<%= filters.q %>"</span>
+        <% } %>
+        <% if (filters.category) { %>
+          <span class="badge rounded-pill text-bg-light border px-3 py-2"><%= filters.category %></span>
+        <% } %>
+        <% if (filters.guests) { %>
+          <span class="badge rounded-pill text-bg-light border px-3 py-2"><%= filters.guests %>+ guests</span>
+        <% } %>
+        <% if (filters.minPrice || filters.maxPrice) { %>
+          <span class="badge rounded-pill text-bg-light border px-3 py-2">
+            &#8377;<%= filters.minPrice || '0' %> – &#8377;<%= filters.maxPrice || 'Any' %>
+          </span>
+        <% } %>
+        <a href="/listings" class="btn btn-sm btn-link text-dark fw-semibold text-decoration-underline p-0 ms-1">Clear all</a>
+      <% } else { %>
+        <h4 class="fw-bold mb-0">Explore stays</h4>
+      <% } %>
+    </div>
 
+    <div class="d-flex align-items-center gap-2 ms-auto">
+      <button type="button" class="wl-filters-btn d-flex align-items-center gap-2" data-bs-toggle="modal" data-bs-target="#filtersModal">
+        <i class="fa-solid fa-sliders"></i>
+        <span>Filters</span>
+        <% if (filters.minPrice || filters.maxPrice || filters.guests || filters.category || (filters.sort && filters.sort !== 'featured')) { %>
+          <span class="wl-filter-dot"></span>
+        <% } %>
+      </button>
 
-<div class="container" style="padding-left: 0.1rem;"> 
-  <h3 style="margin-top:5rem;">All Listings</h3>
-  <div class="row row-cols-lg-3 row-cols-md-3 row-cols-sm-1">
-    <% for(let listing of allListings){ %>
-      <div class=" card col  listing-card">
-        <a href="/listings/<%= listing._id %>" class="card h-100 text-decoration-none text-dark">
-          <img src="<%= listing.image.url %>" class="card-img-top" alt="listing_image" style="height:20rem" />
-          <div class="card-body">
-            <p class="card-text">
-              <b><%= listing.title %></b><br>
-              ₹<%= listing.price.toLocaleString("en-IN") %> / night
-            </p>
-          </div>
-        </a>
+      <div class="wl-tax-toggle d-none d-sm-flex align-items-center gap-2">
+        <label class="form-check-label small fw-medium text-nowrap mb-0" for="taxSwitch">
+          Display total before taxes
+        </label>
+        <div class="form-check form-switch m-0">
+          <input class="form-check-input wl-switch" type="checkbox" role="switch" id="taxSwitch">
+        </div>
       </div>
-    <% } %>
+
+      <div class="d-flex d-sm-none align-items-center gap-2">
+        <label class="small fw-medium" for="taxSwitchMobile">18% GST</label>
+        <div class="form-check form-switch m-0">
+          <input class="form-check-input wl-switch" type="checkbox" role="switch" id="taxSwitchMobile">
+        </div>
+      </div>
+    </div>
   </div>
+
+  <% if (allListings.length === 0) { %>
+    <div class="wl-empty-state text-center py-5 my-4">
+      <div class="wl-empty-icon mb-3"><i class="fa-solid fa-compass"></i></div>
+      <h4 class="fw-bold mb-2">No exact matches</h4>
+      <p class="text-muted mb-4">Try changing or removing some of your filters or adjusting your search area.</p>
+      <a href="/listings" class="btn wl-btn-primary px-4 py-2">Show all stays</a>
+    </div>
+  <% } else { %>
+    <div class="row row-cols-1 row-cols-sm-2 row-cols-md-3 row-cols-xl-4 g-4">
+      <% for (let listing of allListings) { %>
+        <%
+          const isSaved = (wishlistIds || []).includes(String(listing._id));
+          const basePrice = Number(listing.price || 0);
+          const priceWithTax = Math.round(basePrice * 1.18);
+        %>
+        <div class="col">
+          <div class="wl-listing-card h-100">
+            <div class="wl-card-img-wrap">
+              <a href="/listings/<%= listing._id %>" class="d-block w-100 h-100">
+                <img
+                  src="<%= (listing.image && listing.image.url) ? listing.image.url : 'https://images.unsplash.com/photo-1625505826533-5c80aca7d157?auto=format&fit=crop&w=800&q=60' %>"
+                  class="wl-card-img"
+                  alt="<%= listing.title %>"
+                  loading="lazy"
+                />
+              </a>
+
+              <% if (listing.avgRating && listing.avgRating >= 4.5) { %>
+                <span class="wl-guest-fav">Guest favorite</span>
+              <% } else if (listing.category) { %>
+                <span class="wl-guest-fav"><%= listing.category %></span>
+              <% } %>
+
+              <button
+                type="button"
+                class="wl-heart-btn <%= isSaved ? 'saved' : '' %>"
+                data-listing-id="<%= listing._id %>"
+                aria-label="Save <%= listing.title %> to wishlist"
+                title="Save to wishlist"
+              >
+                <i class="<%= isSaved ? 'fa-solid' : 'fa-regular' %> fa-heart"></i>
+              </button>
+            </div>
+
+            <a href="/listings/<%= listing._id %>" class="wl-card-link text-decoration-none text-dark d-block mt-2 pt-1">
+              <div class="d-flex justify-content-between align-items-start gap-2">
+                <div class="wl-card-location fw-semibold text-truncate">
+                  <%= listing.location %><%= listing.country ? ', ' + listing.country : '' %>
+                </div>
+                <div class="wl-card-rating text-nowrap">
+                  <i class="fa-solid fa-star"></i>
+                  <span><%= listing.avgRating ? listing.avgRating.toFixed(1) : 'New' %></span>
+                </div>
+              </div>
+
+              <div class="wl-card-subtitle text-muted text-truncate"><%= listing.title %></div>
+              <div class="wl-card-meta text-muted small">
+                Up to <%= listing.maxGuests || 2 %> guests &middot; <%= listing.bedrooms || 1 %> bedroom<%= (listing.bedrooms || 1) > 1 ? 's' : '' %>
+              </div>
+
+              <div class="wl-card-price mt-1">
+                <span class="fw-semibold wl-price-value"
+                      data-base-price="<%= basePrice %>"
+                      data-tax-price="<%= priceWithTax %>">
+                  &#8377;<%= basePrice.toLocaleString("en-IN") %>
+                </span>
+                <span class="wl-price-unit text-dark">night</span>
+                <span class="wl-tax-note text-muted small d-none">&nbsp;(incl. 18% GST)</span>
+              </div>
+            </a>
+          </div>
+        </div>
+      <% } %>
+    </div>
+  <% } %>
 </div>
 
+<!-- Filters Modal -->
+<div class="modal fade" id="filtersModal" tabindex="-1" aria-labelledby="filtersModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form class="modal-content rounded-4 border-0 shadow-lg" action="/listings" method="GET">
+      <div class="modal-header border-bottom px-4 py-3">
+        <h5 class="modal-title fw-bold" id="filtersModalLabel">Filters</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body p-4">
+        <% if (filters.q) { %>
+          <input type="hidden" name="q" value="<%= filters.q %>">
+        <% } %>
+
+        <div class="mb-4">
+          <label for="filterCategory" class="form-label fw-semibold">Stay type</label>
+          <select class="form-select rounded-3 py-2" id="filterCategory" name="category">
+            <option value="">All stays</option>
+            <% for (let cat of categories) { %>
+              <option value="<%= cat.id %>" <%= filters.category === cat.id ? 'selected' : '' %>>
+                <%= cat.label %>
+              </option>
+            <% } %>
+          </select>
+        </div>
+
+        <div class="mb-4">
+          <label class="form-label fw-semibold">Price range (per night)</label>
+          <div class="row g-3">
+            <div class="col-6">
+              <div class="form-floating">
+                <input type="number" min="0" class="form-control rounded-3" id="minPrice" name="minPrice" placeholder="Min price" value="<%= filters.minPrice %>">
+                <label for="minPrice">Minimum (&#8377;)</label>
+              </div>
+            </div>
+            <div class="col-6">
+              <div class="form-floating">
+                <input type="number" min="0" class="form-control rounded-3" id="maxPrice" name="maxPrice" placeholder="Max price" value="<%= filters.maxPrice %>">
+                <label for="maxPrice">Maximum (&#8377;)</label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="mb-4">
+          <label for="filterGuests" class="form-label fw-semibold">Minimum guests</label>
+          <select class="form-select rounded-3 py-2" id="filterGuests" name="guests">
+            <option value="">Any number of guests</option>
+            <% for (let g = 1; g <= 10; g++) { %>
+              <option value="<%= g %>" <%= String(filters.guests) === String(g) ? 'selected' : '' %>>
+                <%= g %>+ guest<%= g > 1 ? 's' : '' %>
+              </option>
+            <% } %>
+          </select>
+        </div>
+
+        <div>
+          <label for="filterSort" class="form-label fw-semibold">Sort by</label>
+          <select class="form-select rounded-3 py-2" id="filterSort" name="sort">
+            <option value="featured" <%= filters.sort === 'featured' ? 'selected' : '' %>>Recommended</option>
+            <option value="price_asc" <%= filters.sort === 'price_asc' ? 'selected' : '' %>>Price: Low to High</option>
+            <option value="price_desc" <%= filters.sort === 'price_desc' ? 'selected' : '' %>>Price: High to Low</option>
+            <option value="rating_desc" <%= filters.sort === 'rating_desc' ? 'selected' : '' %>>Top Rated</option>
+            <option value="newest" <%= filters.sort === 'newest' ? 'selected' : '' %>>Newest Stays</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer border-top px-4 py-3 d-flex justify-content-between">
+        <a href="/listings" class="btn btn-link text-dark fw-semibold text-decoration-underline p-0">Clear all</a>
+        <button type="submit" class="btn wl-btn-dark px-4 py-2 rounded-3 fw-semibold">Show places</button>
+      </div>
+    </form>
+  </div>
+</div>

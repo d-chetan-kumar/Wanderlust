@@ -1,44 +1,3 @@
-// const express = require("express");
-// const router = express.Router();
-// const wrapAsync=require("./utils/wrapAsync.js");
-// const ExpressError=require("../utils/ExpressError.js");
-// const {reviewSchema}=require("../schema.js");
-// const Review = require('../models/review.js');
-// const Listing = require('../models/listing.js');
-
-// const validateReview=(req,res,next)=>{
-//     let {error}=reviewSchema.validate(req.body);
-//     if(error){
-//         let errMsg=error.details.msg((el)=>el.message).join(",");
-//         throw new ExpressError(400,errMsg);
-//     }else{
-//         next();
-//     }
-// }
-
-// router.post("/",async(req,res)=> {
-// const listing = await Listing.findById(req.params.id).populate("reviews");
-
-//   let newReview=new Review(req.body.review);
-
-//   listing.reviews.push(newReview);
-//   await newReview.save();
-//   await listing.save();
-
-// res.redirect(`/listings/${listing._id}`);
-// });
-
-// //Delete review route
-// router.delete("/:reviewId",wrapAsync(async(req,res)=>{
-//     let {id , reviewId}=req.params;
-//     await Listing.findByIdAndUpdate()
-//     await Review.findById(reviewId);
-
-//     res.redirect(`/listings/${id}`);
-// }));
-
-// module.exports=router;
-
 const express = require("express");
 const router = express.Router({ mergeParams: true });
 
@@ -47,42 +6,66 @@ const ExpressError = require("../utils/ExpressError.js");
 const { reviewSchema } = require("../schema.js");
 const Review = require("../models/review.js");
 const Listing = require("../models/listing.js");
+const { setFlash } = require("../utils/auth.js");
 
-// ✅ Fixed validation middleware
 const validateReview = (req, res, next) => {
-    const { error } = reviewSchema.validate(req.body);
-    if (error) {
-        const errMsg = error.details.map((el) => el.message).join(",");
-        throw new ExpressError(400, errMsg);
-    } else {
-        next();
-    }
+  const { error } = reviewSchema.validate(req.body);
+  if (error) {
+    const errMsg = error.details.map((el) => el.message).join(", ");
+    throw new ExpressError(400, errMsg);
+  }
+  next();
 };
 
 // Create review
-router.post("/", validateReview, wrapAsync(async (req, res) => {
+router.post(
+  "/",
+  validateReview,
+  wrapAsync(async (req, res) => {
     const listing = await Listing.findById(req.params.id);
     if (!listing) {
-        throw new ExpressError(404, "Listing not found");
+      throw new ExpressError(404, "Listing not found");
     }
 
-    const newReview = new Review(req.body.review);
+    const reviewData = {
+      rating: req.body.review.rating,
+      comment: req.body.review.comment,
+      authorName: req.user
+        ? req.user.username
+        : (req.body.review.authorName || "").trim() || "Verified Guest",
+    };
+    if (req.user) {
+      reviewData.author = req.user._id;
+    }
+
+    const newReview = new Review(reviewData);
     listing.reviews.push(newReview);
 
     await newReview.save();
     await listing.save();
 
-    res.redirect(`/listings/${listing._id}`);
-}));
+    setFlash(res, "success", "Thanks for sharing your review!");
+    res.redirect(`/listings/${listing._id}#reviews-section`);
+  })
+);
 
 // Delete review
-router.delete("/:reviewId", wrapAsync(async (req, res) => {
+router.delete(
+  "/:reviewId",
+  wrapAsync(async (req, res) => {
     const { id, reviewId } = req.params;
+    const review = await Review.findById(reviewId);
+    if (review && review.author && (!req.user || String(review.author) !== String(req.user._id))) {
+      setFlash(res, "error", "You can only delete your own review.");
+      return res.redirect(`/listings/${id}#reviews-section`);
+    }
 
     await Listing.findByIdAndUpdate(id, { $pull: { reviews: reviewId } });
     await Review.findByIdAndDelete(reviewId);
 
-    res.redirect(`/listings/${id}`);
-}));
+    setFlash(res, "success", "Review deleted.");
+    res.redirect(`/listings/${id}#reviews-section`);
+  })
+);
 
 module.exports = router;

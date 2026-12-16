@@ -1,0 +1,61 @@
+<% layout("layouts/boilerplate") %>
+
+<div class="container-xl py-4" id="wishlistPage" data-server-count="<%= savedListings.length %>">
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+      <h2 class="fw-bold mb-1">Wishlists</h2>
+      <p class="text-muted mb-0">Your saved stays and dream destinations.</p>
+    </div>
+    <a href="/listings" class="btn btn-outline-dark rounded-3 fw-semibold">Explore stays</a>
+  </div>
+
+  <% if (savedListings.length > 0) { %>
+    <div class="row row-cols-1 row-cols-sm-2 row-cols-md-3 row-cols-xl-4 g-4">
+      <% for (let listing of savedListings) { %>
+        <div class="col">
+          <div class="wl-listing-card h-100">
+            <div class="wl-card-img-wrap">
+              <a href="/listings/<%= listing._id %>" class="d-block w-100 h-100">
+                <img
+                  src="<%= (listing.image && listing.image.url) ? listing.image.url : 'https://images.unsplash.com/photo-1625505826533-5c80aca7d157?auto=format&fit=crop&w=800&q=60' %>"
+                  class="wl-card-img"
+                  alt="<%= listing.title %>"
+                />
+              </a>
+              <button
+                type="button"
+                class="wl-heart-btn saved"
+                data-listing-id="<%= listing._id %>"
+                aria-label="Remove from wishlist"
+              >
+                <i class="fa-solid fa-heart"></i>
+              </button>
+            </div>
+            <a href="/listings/<%= listing._id %>" class="wl-card-link text-decoration-none text-dark d-block mt-2 pt-1">
+              <div class="d-flex justify-content-between align-items-start gap-2">
+                <div class="wl-card-location fw-semibold text-truncate"><%= listing.location %>, <%= listing.country %></div>
+                <div class="wl-card-rating text-nowrap">
+                  <i class="fa-solid fa-star"></i>
+                  <span><%= listing.avgRating ? listing.avgRating.toFixed(1) : 'New' %></span>
+                </div>
+              </div>
+              <div class="wl-card-subtitle text-muted text-truncate"><%= listing.title %></div>
+              <div class="wl-card-price mt-1">
+                <span class="fw-semibold">&#8377;<%= Number(listing.price || 0).toLocaleString("en-IN") %></span>
+                <span class="text-dark">night</span>
+              </div>
+            </a>
+          </div>
+        </div>
+      <% } %>
+    </div>
+  <% } else { %>
+    <div id="guestWishlistGrid" class="row row-cols-1 row-cols-sm-2 row-cols-md-3 row-cols-xl-4 g-4"></div>
+    <div id="emptyWishlistState" class="wl-empty-state text-center py-5 my-4">
+      <div class="wl-empty-icon mb-3"><i class="fa-regular fa-heart"></i></div>
+      <h4 class="fw-bold mb-2">Create your first wishlist</h4>
+      <p class="text-muted mb-4">As you search, tap the heart icon to save your favorite places to stay.</p>
+      <a href="/listings" class="btn wl-btn-primary px-4 py-2">Start exploring</a>
+    </div>
+  <% } %>
+</div>

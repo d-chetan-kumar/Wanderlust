@@ -1,131 +1,156 @@
 <% layout("layouts/boilerplate") %>
 
-<style>
-  .form-container {
-    max-width: 420px;
-    margin: 50px auto;
-    font-family: 'Plus Jakarta Sans', sans-serif;
-  }
+<div class="container-xl py-5">
+  <div class="mx-auto wl-form-card border rounded-4 p-4 p-md-5 bg-white shadow-sm">
+    <h2 class="fw-bold mb-1">Edit your listing</h2>
+    <p class="text-muted mb-4">Keep your place details, pricing, and amenities up to date.</p>
 
-  .form-control {
-    border: 1px solid #ccc;
-    border-radius: 0;
-    padding: 10px 12px;
-    font-size: 15px;
-  }
+    <% if (listing.image && listing.image.url) { %>
+      <div class="mb-4">
+        <img src="<%= listing.image.url %>" alt="Current listing image" class="w-100 rounded-4 object-fit-cover" style="max-height: 260px;" />
+      </div>
+    <% } %>
 
-  .btn-custom {
-    background-color: #111;
-    color: white;
-    border: none;
-    border-radius: 4px;
-    padding: 10px 0;
-    font-weight: 500;
-  }
+    <form method="POST" action="/listings/<%= listing._id %>?_method=PUT" novalidate class="needs-validation">
+      <div class="mb-3">
+        <label for="title" class="form-label fw-semibold">Title</label>
+        <input
+          type="text"
+          id="title"
+          name="listing[title]"
+          class="form-control rounded-3 py-2"
+          value="<%= listing.title %>"
+          required
+        />
+        <div class="invalid-feedback">Please enter a title.</div>
+      </div>
 
-  .btn-custom:hover {
-    background-color: #000;
-  }
+      <div class="mb-3">
+        <label for="description" class="form-label fw-semibold">Description</label>
+        <textarea
+          id="description"
+          name="listing[description]"
+          class="form-control rounded-3"
+          rows="4"
+          required
+        ><%= listing.description %></textarea>
+        <div class="invalid-feedback">Please enter a description.</div>
+      </div>
 
-  .image-preview {
-    margin-bottom: 20px;
-    text-align: center;
-  }
+      <div class="row g-3 mb-3">
+        <div class="col-12 col-md-8">
+          <label for="imageUrl" class="form-label fw-semibold">Image URL</label>
+          <input
+            type="url"
+            id="imageUrl"
+            name="listing[image][url]"
+            class="form-control rounded-3 py-2"
+            value="<%= listing.image ? listing.image.url : '' %>"
+            required
+          />
+          <div class="invalid-feedback">Please enter a valid image URL.</div>
+        </div>
+        <div class="col-12 col-md-4">
+          <label for="category" class="form-label fw-semibold">Category</label>
+          <select id="category" name="listing[category]" class="form-select rounded-3 py-2">
+            <% for (let cat of categories) { %>
+              <option value="<%= cat.id %>" <%= listing.category === cat.id ? 'selected' : '' %>>
+                <%= cat.label %>
+              </option>
+            <% } %>
+          </select>
+        </div>
+      </div>
 
-  .image-preview img {
-    max-width: 100%;
-    max-height: 250px;
-    border-radius: 8px;
-  }
-</style>
+      <div class="row g-3 mb-3">
+        <div class="col-12 col-sm-4">
+          <label for="price" class="form-label fw-semibold">Price per night (&#8377;)</label>
+          <input
+            type="number"
+            min="0"
+            id="price"
+            name="listing[price]"
+            class="form-control rounded-3 py-2"
+            value="<%= listing.price %>"
+            required
+          />
+          <div class="invalid-feedback">Price should be valid.</div>
+        </div>
+        <div class="col-12 col-sm-4">
+          <label for="location" class="form-label fw-semibold">Location</label>
+          <input
+            type="text"
+            id="location"
+            name="listing[location]"
+            class="form-control rounded-3 py-2"
+            value="<%= listing.location %>"
+            required
+          />
+          <div class="invalid-feedback">Location should be valid.</div>
+        </div>
+        <div class="col-12 col-sm-4">
+          <label for="country" class="form-label fw-semibold">Country</label>
+          <input
+            type="text"
+            id="country"
+            name="listing[country]"
+            class="form-control rounded-3 py-2"
+            value="<%= listing.country %>"
+            required
+          />
+          <div class="invalid-feedback">Country should be valid.</div>
+        </div>
+      </div>
 
-<div class="form-container">
-  <h3 class="mb-4 fw-semibold">Edit your Listing</h3>
+      <div class="row g-3 mb-4">
+        <div class="col-6 col-sm-3">
+          <label for="maxGuests" class="form-label fw-semibold small">Max Guests</label>
+          <input type="number" min="1" max="30" id="maxGuests" name="listing[maxGuests]" value="<%= listing.maxGuests || 4 %>" class="form-control rounded-3" />
+        </div>
+        <div class="col-6 col-sm-3">
+          <label for="bedrooms" class="form-label fw-semibold small">Bedrooms</label>
+          <input type="number" min="0" max="20" id="bedrooms" name="listing[bedrooms]" value="<%= listing.bedrooms || 1 %>" class="form-control rounded-3" />
+        </div>
+        <div class="col-6 col-sm-3">
+          <label for="beds" class="form-label fw-semibold small">Beds</label>
+          <input type="number" min="1" max="30" id="beds" name="listing[beds]" value="<%= listing.beds || 1 %>" class="form-control rounded-3" />
+        </div>
+        <div class="col-6 col-sm-3">
+          <label for="bathrooms" class="form-label fw-semibold small">Bathrooms</label>
+          <input type="number" min="0.5" step="0.5" max="20" id="bathrooms" name="listing[bathrooms]" value="<%= listing.bathrooms || 1 %>" class="form-control rounded-3" />
+        </div>
+      </div>
 
-  <!-- Show current image if present -->
-  <% if (listing.image && listing.image.url) { %>
-    <div class="image-preview">
-      <img src="<%= listing.image.url %>" alt="Current Image">
-    </div>
-  <% } %>
+      <div class="mb-4">
+        <label class="form-label fw-semibold d-block mb-2">Amenities</label>
+        <div class="row g-2">
+          <% const currentAmenities = listing.amenities || []; %>
+          <% for (let amenity of amenitiesList) { %>
+            <div class="col-6 col-md-4">
+              <div class="form-check">
+                <input
+                  class="form-check-input"
+                  type="checkbox"
+                  name="listing[amenities]"
+                  value="<%= amenity.label %>"
+                  id="edit-amenity-<%= amenity.label.replace(/\s+/g, '-') %>"
+                  <%= currentAmenities.includes(amenity.label) ? 'checked' : '' %>
+                />
+                <label class="form-check-label small" for="edit-amenity-<%= amenity.label.replace(/\s+/g, '-') %>">
+                  <i class="<%= amenity.icon %> me-1 text-muted"></i><%= amenity.label %>
+                </label>
+              </div>
+            </div>
+          <% } %>
+        </div>
+      </div>
 
-  <form method="POST" action="/listings/<%= listing._id %>?_method=PUT"
-     novalidate
-     class="needs-validation">
-    <div class="mb-3">
-      <input
-        type="text"
-        name="listing[title]"
-        class="form-control"
-        value="<%= listing.title %>"
-        placeholder="Title"
-        required
-      >
-       <div class="valid-feedback">Title looks good!</div>
-    </div>
-
-    <div class="mb-3">
-      <textarea
-        name="listing[description]"
-        class="form-control"
-        rows="3"
-        placeholder="Description"
-        required
-      ><%= listing.description %> </textarea>
-      <div class="invalid-feedback">Please enter a short description</div>
-    </div>
-
-    <div class="mb-3">
-      <input
-        type="text"
-        name="listing[image][url]"
-        class="form-control"
-        value="<%= listing.image ? listing.image.url : '' %>"
-        placeholder="Image URL"
-        required
-      >
-      <div class="invalid-feedback">Please enter a valid link for image</div>
-    </div>
-
-    <div class="mb-3">
-      <input
-        type="number"
-        name="listing[price]"
-        class="form-control"
-        value="<%= listing.price %>"
-        placeholder="Price"
-        required
-      >
-      <div class="invalid-feedback">Please should be valid</div>
-    </div>
-
-    <div class="mb-3">
-      <input
-        type="text"
-        name="listing[country]"
-        class="form-control"
-        value="<%= listing.country %>"
-        placeholder="Country"
-        required
-      >
-      <div class="invalid-feedback">Country name should be valid</div>
-    </div>
-
-    <div class="mb-3">
-      <input
-        type="text"
-        name="listing[location]"
-        class="form-control"
-        value="<%= listing.location %>"
-        placeholder="Location"
-        required
-      >
-      <div class="invalid-feedback">Location should be valid</div>
-    </div>
-
-    <div class="d-grid">
-      <button class="btn btn-custom">Update Listing</button>
-    </div>
-  </form>
+      <div class="d-flex justify-content-between align-items-center pt-2">
+        <a href="/listings/<%= listing._id %>" class="btn btn-link text-dark fw-semibold text-decoration-underline p-0">Cancel</a>
+        <button type="submit" class="btn wl-btn-dark px-4 py-2 rounded-3 fw-semibold">
+          Save changes
+        </button>
+      </div>
+    </form>
+  </div>
 </div>
-
