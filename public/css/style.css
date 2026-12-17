@@ -781,6 +781,12 @@ body {
   border-color: #e6e6e6 !important;
 }
 
+.wl-auth-img-overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0.15) 55%, transparent 100%);
+}
+
 /* Forms & Empty State */
 .wl-form-card {
   max-width: 720px;

@@ -232,6 +232,18 @@
       }
     }
 
+    // 3b. Live Image Preview on New Listing Form
+    const newImgInput = document.getElementById("imageUrl");
+    const newImgPreview = document.getElementById("newImagePreview");
+    if (newImgInput && newImgPreview) {
+      const fallbackUrl =
+        "https://images.unsplash.com/photo-1625505826533-5c80aca7d157?auto=format&fit=crop&w=1200&q=80";
+      newImgInput.addEventListener("input", () => {
+        const val = newImgInput.value.trim();
+        newImgPreview.src = val || fallbackUrl;
+      });
+    }
+
     // 4. Show Page: Share Button
     const shareBtn = document.getElementById("shareListingBtn");
     if (shareBtn) {

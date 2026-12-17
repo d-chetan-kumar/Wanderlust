@@ -38,6 +38,10 @@ async function syncSeedMetadata() {
         doc.category = match.category;
         changed = true;
       }
+      if (!doc.image || !doc.image.url || doc.image.url.includes("w=800&q=60")) {
+        doc.image = match.image;
+        changed = true;
+      }
       if (!doc.geometry || doc.geometry.lat == null) {
         doc.geometry = match.geometry;
         changed = true;
@@ -70,6 +74,7 @@ main().catch((err) => {
 });
 
 // Setup view engine and middlewares
+app.set("trust proxy", 1);
 app.engine("ejs", ejsMate);
 app.set("view engine", "ejs");
 app.set("views", path.join(__dirname, "views"));
@@ -77,6 +82,17 @@ app.use(express.urlencoded({ extended: true }));
 app.use(express.json());
 app.use(methodOverride("_method"));
 app.use(express.static(path.join(__dirname, "public")));
+
+// Healthcheck endpoint for cloud platforms & Docker
+app.get("/health", (req, res) => {
+  const dbReady = mongoose.connection.readyState === 1;
+  res.status(dbReady ? 200 : 503).json({
+    status: dbReady ? "ok" : "degraded",
+    db: dbReady ? "connected" : "disconnected",
+    uptime: Math.round(process.uptime()),
+  });
+});
+
 app.use(attachLocals);
 
 // Root route -> Listings home
@@ -125,9 +141,19 @@ app.use((err, req, res, next) => {
 
 const PORT = process.env.PORT || 8080;
 if (require.main === module) {
-  app.listen(PORT, () => {
+  const server = app.listen(PORT, () => {
     console.log(`Server is listening to port ${PORT}`);
   });
+
+  const shutdown = async (signal) => {
+    console.log(`Received ${signal}, shutting down gracefully...`);
+    server.close(async () => {
+      await mongoose.connection.close().catch(() => {});
+      process.exit(0);
+    });
+  };
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
 }
 
 module.exports = app;

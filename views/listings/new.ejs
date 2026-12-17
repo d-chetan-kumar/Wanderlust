@@ -2,7 +2,7 @@
 
 <div class="container-xl py-5">
   <div class="mx-auto wl-form-card border rounded-4 p-4 p-md-5 bg-white shadow-sm">
-    <h2 class="fw-bold mb-1">Host your home</h2>
+    <h2 class="fw-bold mb-1">Add your listing</h2>
     <p class="text-muted mb-4">Share your space and welcome travelers on Wanderlust.</p>
 
     <form action="/listings" method="POST" novalidate class="needs-validation">
@@ -33,6 +33,21 @@
         <div class="invalid-feedback">Please enter a short description.</div>
       </div>
 
+      <div class="mb-4">
+        <div class="rounded-4 overflow-hidden border bg-light position-relative" style="height: 210px;">
+          <img
+            id="newImagePreview"
+            src="https://images.unsplash.com/photo-1625505826533-5c80aca7d157?auto=format&fit=crop&w=1200&q=80"
+            alt="Listing cover preview"
+            class="w-100 h-100 object-fit-cover"
+            onerror="this.src='https://images.unsplash.com/photo-1625505826533-5c80aca7d157?auto=format&fit=crop&w=1200&q=80';"
+          />
+          <span class="position-absolute bottom-0 start-0 m-2 badge rounded-pill text-bg-dark bg-opacity-75 px-3 py-2">
+            Cover preview
+          </span>
+        </div>
+      </div>
+
       <div class="row g-3 mb-3">
         <div class="col-12 col-md-8">
           <label for="imageUrl" class="form-label fw-semibold">Image URL</label>
@@ -43,7 +58,7 @@
             placeholder="https://images.unsplash.com/..."
             class="form-control rounded-3 py-2"
           />
-          <div class="form-text">Leave blank to use a default coastal getaway photo.</div>
+          <div class="form-text">Leave blank to use the default coastal getaway photo.</div>
         </div>
         <div class="col-12 col-md-4">
           <label for="category" class="form-label fw-semibold">Category</label>

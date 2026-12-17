@@ -1,15 +1,25 @@
 {
   "name": "majorproject",
   "version": "1.0.0",
-  "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "node app.js"
+  "main": "app.js",
+  "engines": {
+    "node": ">=20.0.0"
   },
-  "keywords": [],
+  "scripts": {
+    "start": "node app.js",
+    "seed": "node init/index.js",
+    "bench": "node scripts/benchmark.js",
+    "test": "node --check app.js"
+  },
+  "keywords": [
+    "wanderlust",
+    "express",
+    "mongodb",
+    "ejs"
+  ],
   "author": "",
   "license": "ISC",
-  "description": "",
+  "description": "Wanderlust hospitality & stays web application",
   "dependencies": {
     "ejs": "^3.1.10",
     "ejs-mate": "^4.0.0",

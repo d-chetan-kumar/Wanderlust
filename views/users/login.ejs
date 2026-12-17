@@ -1,31 +1,48 @@
 <% layout("layouts/boilerplate") %>
 
 <div class="container-xl py-5">
-  <div class="mx-auto border rounded-4 p-4 p-md-5 bg-white shadow-sm" style="max-width: 460px;">
-    <h3 class="fw-bold mb-1">Welcome back</h3>
-    <p class="text-muted mb-4">Log in to manage your trips, wishlists, and listings.</p>
-
-    <form action="/login" method="POST" novalidate class="needs-validation">
-      <input type="hidden" name="redirect" value="<%= typeof redirect !== 'undefined' ? redirect : '/listings' %>">
-
-      <div class="mb-3">
-        <label for="username" class="form-label fw-semibold">Username or Email</label>
-        <input type="text" id="username" name="username" class="form-control rounded-3 py-2" placeholder="Enter username or email" required />
-        <div class="invalid-feedback">Please enter your username or email.</div>
+  <div class="mx-auto border rounded-4 overflow-hidden bg-white shadow-sm" style="max-width: 860px;">
+    <div class="row g-0 align-items-stretch">
+      <div class="col-md-5 d-none d-md-block position-relative">
+        <img
+          src="https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=1200&q=80"
+          alt="Wanderlust Villa Retreat"
+          class="w-100 h-100 object-fit-cover"
+          style="min-height: 440px;"
+        />
+        <div class="wl-auth-img-overlay p-4 d-flex flex-column justify-content-end text-white">
+          <div class="fw-bold fs-5">Explore unforgettable stays</div>
+          <div class="small opacity-75">Pick up right where you left off with your trips and wishlists.</div>
+        </div>
       </div>
 
-      <div class="mb-4">
-        <label for="password" class="form-label fw-semibold">Password</label>
-        <input type="password" id="password" name="password" class="form-control rounded-3 py-2" placeholder="Enter password" required />
-        <div class="invalid-feedback">Please enter your password.</div>
+      <div class="col-12 col-md-7 p-4 p-md-5 d-flex flex-column justify-content-center">
+        <h3 class="fw-bold mb-1">Welcome back</h3>
+        <p class="text-muted mb-4">Log in to manage your trips, wishlists, and listings.</p>
+
+        <form action="/login" method="POST" novalidate class="needs-validation">
+          <input type="hidden" name="redirect" value="<%= typeof redirect !== 'undefined' ? redirect : '/listings' %>">
+
+          <div class="mb-3">
+            <label for="username" class="form-label fw-semibold">Username or Email</label>
+            <input type="text" id="username" name="username" class="form-control rounded-3 py-2" placeholder="Enter username or email" required />
+            <div class="invalid-feedback">Please enter your username or email.</div>
+          </div>
+
+          <div class="mb-4">
+            <label for="password" class="form-label fw-semibold">Password</label>
+            <input type="password" id="password" name="password" class="form-control rounded-3 py-2" placeholder="Enter password" required />
+            <div class="invalid-feedback">Please enter your password.</div>
+          </div>
+
+          <button type="submit" class="btn wl-btn-primary w-100 py-2 rounded-3 fw-semibold fs-6">Log in</button>
+        </form>
+
+        <div class="text-center mt-4 small text-muted">
+          New to Wanderlust?
+          <a href="/signup" class="text-dark fw-semibold text-decoration-underline">Create an account</a>
+        </div>
       </div>
-
-      <button type="submit" class="btn wl-btn-primary w-100 py-2 rounded-3 fw-semibold fs-6">Log in</button>
-    </form>
-
-    <div class="text-center mt-4 small text-muted">
-      New to Wanderlust?
-      <a href="/signup" class="text-dark fw-semibold text-decoration-underline">Create an account</a>
     </div>
   </div>
 </div>
