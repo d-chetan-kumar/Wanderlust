@@ -78,13 +78,13 @@ Measured with `node scripts/benchmark.js --standalone --requests=40 --concurrenc
 - **How it works**: `routes/booking.js` loads confirmed and cancelled `Booking` documents (by signed-in user ID or guest cookie), showing check-in/checkout boxes, guest details, total paid with 18% GST, and reservation cancellation (`PATCH /trips/:bookingId/cancel`).
 - **Benchmark**: **94.2 req/s** | Avg: `84.69 ms` | P95: `99.41 ms` | Payload: `10.4 KB`
 
-![Trips Page](benchmark/screenshots/07-trips.png)
+![Trips Page](benchmark/screenshots/07-trips.jpg)
 
 ### 8. Wishlists (`GET /wishlists`)
 - **How it works**: `routes/user.js` renders saved `User.wishlist` stays from MongoDB when logged in, or hydrates guest `localStorage` IDs dynamically via `GET /listings/api/batch`.
 - **Benchmark**: **93.6 req/s** | Avg: `85.25 ms` | P95: `99.05 ms` | Payload: `10.4 KB`
 
-![Wishlists Page](benchmark/screenshots/08-wishlists.png)
+![Wishlists Page](benchmark/screenshots/08-wishlists.jpg)
 
 ### 9. Log in (`GET /login`)
 - **How it works**: Split-card authentication UI (`views/users/login.ejs`) verifying `crypto.scryptSync` password hashes and issuing HMAC-SHA256 signed `httpOnly` session cookies via `utils/auth.js`.

@@ -78,14 +78,14 @@
 - **How it works**: routes/booking.js loads confirmed and cancelled Booking documents (by user ID or guest cookie), displaying check-in/checkout cards, total paid with 18% GST, and cancellation.
 - **Benchmark**: **94.2 req/s** | Avg: 84.69 ms | P95: 99.41 ms | Payload: 10.4 KB
 
-![Trips Page](screenshots/07-trips.png)
+![Trips Page](screenshots/07-trips.jpg)
 
 ### Wishlists Page (`/wishlists`)
 
 - **How it works**: routes/user.js renders saved User.wishlist stays from MongoDB when logged in, or hydrates guest localStorage IDs dynamically via GET /listings/api/batch.
 - **Benchmark**: **93.6 req/s** | Avg: 85.25 ms | P95: 99.05 ms | Payload: 10.4 KB
 
-![Wishlists Page](screenshots/08-wishlists.png)
+![Wishlists Page](screenshots/08-wishlists.jpg)
 
 ### Log in Page (`/login`)
 

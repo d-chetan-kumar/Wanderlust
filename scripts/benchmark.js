@@ -57,12 +57,14 @@ const SECTION_DOCS = {
   "Trips Page": {
     howItWorks:
       "routes/booking.js loads confirmed and cancelled Booking documents (by user ID or guest cookie), displaying check-in/checkout cards, total paid with 18% GST, and cancellation.",
-    screenshotFile: "07-trips.png",
+    screenshotFile: "07-trips.jpg",
+    preserveIfExists: true,
   },
   "Wishlists Page": {
     howItWorks:
       "routes/user.js renders saved User.wishlist stays from MongoDB when logged in, or hydrates guest localStorage IDs dynamically via GET /listings/api/batch.",
-    screenshotFile: "08-wishlists.png",
+    screenshotFile: "08-wishlists.jpg",
+    preserveIfExists: true,
   },
   "Log in Page": {
     howItWorks:
@@ -521,6 +523,10 @@ async function main() {
       const doc = SECTION_DOCS[r.name];
       if (!doc || !doc.screenshotFile) continue;
       const outPath = path.join(SCREENSHOTS_DIR, doc.screenshotFile);
+      if (doc.preserveIfExists && fs.existsSync(outPath) && fs.statSync(outPath).size > 0) {
+        r.screenshotRel = `screenshots/${doc.screenshotFile}`;
+        continue;
+      }
       const shot = await captureScreenshot(browserPath, new URL(r.path, opts.url).toString(), outPath);
       if (shot.ok) {
         r.screenshotRel = `screenshots/${doc.screenshotFile}`;
