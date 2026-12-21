@@ -661,6 +661,11 @@ body {
   z-index: 1;
 }
 
+#location-section,
+#reviews-section {
+  scroll-margin-top: 132px;
+}
+
 /* Reviews & Interactive Star Picker */
 .wl-review-avatar {
   width: 42px;

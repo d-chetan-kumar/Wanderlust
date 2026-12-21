@@ -595,4 +595,20 @@
   });
 
   initPageFeatures();
+
+  // Optional instant section focus for deep links & screenshot verification
+  const focusParam = new URLSearchParams(window.location.search).get("focus");
+  if (focusParam) {
+    const focusMap = { location: "#location-section", reviews: "#reviews-section" };
+    const sel = focusMap[focusParam] || `#${focusParam}`;
+    const targetEl = document.querySelector(sel);
+    if (targetEl) {
+      const mainEl = document.getElementById("wl-main");
+      if (mainEl) mainEl.classList.remove("wl-page-enter");
+      requestAnimationFrame(() => {
+        const y = targetEl.getBoundingClientRect().top + window.scrollY - 128;
+        window.scrollTo({ top: Math.max(0, y), behavior: "instant" });
+      });
+    }
+  }
 })();

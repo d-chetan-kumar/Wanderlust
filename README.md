@@ -14,25 +14,25 @@ Hospitality & vacation-stay web application built with **Node.js**, **Express 5*
 ## Benchmark Results
 
 Measured with `node scripts/benchmark.js --standalone --requests=40 --concurrency=8`:
-- **Total Requests**: `520` | **Errors**: `0` | **Mean Throughput**: **`269.1 req/s`**
+- **Total Requests**: `520` | **Errors**: `0` | **Mean Throughput**: **`351.2 req/s`**
 - **Image URL Audit**: **`31 / 31`** listing & auth hero photos returning HTTP `200`
-- **Section Screenshots Captured**: **`10 / 10`** visual pages
+- **Section Screenshots Captured**: **`12 / 12`** visual sections
 
 | Section | Endpoint | Req/s | Avg (ms) | P50 (ms) | P95 (ms) | P99 (ms) | Size (KB) | OK / Err |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| Healthcheck | `/health` | 1398.6 | 5.44 | 5.62 | 7.33 | 7.71 | 0 | 40/0 |
-| Explore Grid | `/listings` | 58.3 | 133.11 | 140.19 | 173.88 | 185.05 | 87.7 | 40/0 |
-| Search Query | `/listings?q=Villa` | 92.6 | 86.09 | 81 | 100.5 | 100.95 | 26 | 40/0 |
-| Filtered + Sort | `/listings?category=Beachfront&sort=price_asc` | 84.2 | 94.75 | 91.42 | 112.22 | 112.73 | 26 | 40/0 |
-| Listing Detail | `/listings/:id` | 59.8 | 128.76 | 111.73 | 197.64 | 198.31 | 35.5 | 40/0 |
-| Add Listing Form | `/listings/new` | 94.8 | 84.13 | 84.52 | 92.76 | 93.94 | 23 | 40/0 |
-| Edit Listing Form | `/listings/:id/edit` | 76.4 | 104.38 | 103.01 | 118.47 | 119.03 | 23.1 | 40/0 |
-| Trips Page | `/trips` | 94.2 | 84.69 | 90.89 | 99.41 | 101.02 | 10.4 | 40/0 |
-| Wishlists Page | `/wishlists` | 93.6 | 85.25 | 84.95 | 99.05 | 99.16 | 10.4 | 40/0 |
-| Log in Page | `/login` | 101.1 | 78.66 | 75.96 | 88.77 | 88.9 | 11.7 | 40/0 |
-| Sign up Page | `/signup` | 99.2 | 80.32 | 78.53 | 98.07 | 100.1 | 12.1 | 40/0 |
-| Stylesheet | `/css/style.css` | 639.6 | 12.1 | 12.05 | 16.29 | 18.51 | 14.3 | 40/0 |
-| Client Router | `/js/script.js` | 606.3 | 12.73 | 10.81 | 23.77 | 27.43 | 22.1 | 40/0 |
+| Healthcheck | `/health` | 432.2 | 17.89 | 16.97 | 25.66 | 27.34 | 0 | 40/0 |
+| Explore Grid | `/listings` | 56.7 | 135.13 | 131.86 | 194.27 | 222.95 | 87.7 | 40/0 |
+| Search Query | `/listings?q=Villa` | 95.3 | 83.48 | 81.67 | 93.93 | 94.61 | 26 | 40/0 |
+| Filtered + Sort | `/listings?category=Beachfront&sort=price_asc` | 54 | 147.09 | 160.24 | 166.58 | 167.81 | 26 | 40/0 |
+| Listing Detail | `/listings/:id` | 54.7 | 145.72 | 149.93 | 176.71 | 177 | 35.5 | 40/0 |
+| Add Listing Form | `/listings/new` | 160.7 | 49.69 | 42.11 | 83.51 | 84.96 | 23 | 40/0 |
+| Edit Listing Form | `/listings/:id/edit` | 123.6 | 64.61 | 58.69 | 85.35 | 85.72 | 23.1 | 40/0 |
+| Trips Page | `/trips` | 146.9 | 54.23 | 50.71 | 66.95 | 67.12 | 10.4 | 40/0 |
+| Wishlists Page | `/wishlists` | 156.3 | 50.85 | 41.69 | 85.15 | 85.31 | 10.4 | 40/0 |
+| Log in Page | `/login` | 131.7 | 60.57 | 63.06 | 76.89 | 78.56 | 11.7 | 40/0 |
+| Sign up Page | `/signup` | 187.2 | 42.65 | 32.85 | 72.49 | 72.99 | 12.1 | 40/0 |
+| Stylesheet | `/css/style.css` | 1904.1 | 4.11 | 3.61 | 6.33 | 6.39 | 14.4 | 40/0 |
+| Client Router | `/js/script.js` | 1062.8 | 7.31 | 5.76 | 12.73 | 12.8 | 22.8 | 40/0 |
 
 ---
 
@@ -98,7 +98,17 @@ Measured with `node scripts/benchmark.js --standalone --requests=40 --concurrenc
 
 ![Sign up Page](benchmark/screenshots/10-signup.png)
 
-### 11. Core Platform Endpoints & Assets
+### 11. Location & Interactive Map (`GET /listings/:id#location-section`)
+- **How it works**: Renders the **Where you'll be** section (`#location-section`) with a lazy-loaded Leaflet map (`ensureLeaflet()`), OpenStreetMap tiles, custom coral home pin, and neighborhood radius circle using stored `geometry` coordinates or a Nominatim lookup fallback.
+
+![Location Map](benchmark/screenshots/11-location-map.png)
+
+### 12. Reviews & 5-Star Rating (`GET /listings/:id#reviews-section`)
+- **How it works**: Displays overall average star rating and review count, 2-column guest review cards with delete controls (`DELETE /listings/:id/reviews/:reviewId`), and an interactive CSS 5-star rating picker submitting to `routes/review.js`.
+
+![Reviews Section](benchmark/screenshots/12-reviews-section.png)
+
+### 13. Core Platform Endpoints & Assets
 - **Healthcheck (`GET /health`)**: **1398.6 req/s** (`avg 5.44 ms`) — verifies Mongoose connection state and process uptime for Docker/cloud probes.
 - **Stylesheet (`GET /css/style.css`)**: **639.6 req/s** (`avg 12.1 ms`) — serves Wanderlust theme tokens, two-row navbar, card grid, and smooth fade transitions.
 - **Client Router (`GET /js/script.js`)**: **606.3 req/s** (`avg 12.73 ms`) — handles soft navigation, top progress bar, hover prefetching, modal body-portaling, tax switch, and booking calculations.

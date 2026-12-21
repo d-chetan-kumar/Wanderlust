@@ -11,7 +11,7 @@ const fs = require("fs");
 const path = require("path");
 const http = require("http");
 const https = require("https");
-const { execFile } = require("child_process");
+const { execFile, spawn } = require("child_process");
 const { performance } = require("perf_hooks");
 
 const ROOT_DIR = path.resolve(__dirname, "..");
@@ -43,6 +43,16 @@ const SECTION_DOCS = {
     howItWorks:
       "Populates listing reviews & upcoming confirmed bookings, renders proportional photo + lightbox modal, amenities, interactive Leaflet map, live booking calculator, and 5-star review form.",
     screenshotFile: "04-listing-detail.png",
+  },
+  "Location Map": {
+    howItWorks:
+      "Renders the 'Where you'll be' section (#location-section) with lazy-loaded Leaflet map, OpenStreetMap tiles, custom coral pin, and approximate neighborhood radius circle from geometry or Nominatim.",
+    screenshotFile: "11-location-map.png",
+  },
+  "Reviews Section": {
+    howItWorks:
+      "Displays average star rating, review count, 2-column guest review cards with delete controls, and an interactive CSS 5-star rating picker backed by routes/review.js.",
+    screenshotFile: "12-reviews-section.png",
   },
   "Add Listing Form": {
     howItWorks:
@@ -132,6 +142,108 @@ function findBrowserExecutable() {
   return null;
 }
 
+function captureSectionClipsCdp(browserPath, fullUrl, clips) {
+  return new Promise(async (resolve) => {
+    const os = require("os");
+    const prof = path.join(os.tmpdir(), `wl-bench-cdp-${Date.now()}`);
+    fs.mkdirSync(prof, { recursive: true });
+    const port = 9300 + Math.floor(Math.random() * 500);
+    const proc = spawn(browserPath, [
+      "--headless=new",
+      "--disable-gpu",
+      "--no-sandbox",
+      `--remote-debugging-port=${port}`,
+      `--user-data-dir=${prof}`,
+      "--window-size=1440,960",
+      "about:blank",
+    ]);
+
+    const cleanup = () => {
+      try { proc.kill(); } catch {}
+      try { fs.rmSync(prof, { recursive: true, force: true }); } catch {}
+    };
+
+    try {
+      let targets = null;
+      for (let i = 0; i < 30; i++) {
+        try {
+          const r = await fetch(`http://127.0.0.1:${port}/json/list`);
+          targets = await r.json();
+          if (targets && targets[0]) break;
+        } catch {}
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      if (!targets || !targets[0]) {
+        cleanup();
+        return resolve({});
+      }
+
+      const pageTarget = targets.find((t) => t.type === "page") || targets[0];
+      const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
+      await new Promise((r, rej) => {
+        ws.onopen = r;
+        ws.onerror = rej;
+      });
+
+      let seq = 1;
+      const send = (method, params = {}) =>
+        new Promise((res) => {
+          const id = seq++;
+          const onMsg = (ev) => {
+            const msg = JSON.parse(ev.data);
+            if (msg.id === id) {
+              ws.removeEventListener("message", onMsg);
+              res(msg.result);
+            }
+          };
+          ws.addEventListener("message", onMsg);
+          ws.send(JSON.stringify({ id, method, params }));
+        });
+
+      await send("Page.enable");
+      await send("Emulation.setDeviceMetricsOverride", {
+        width: 1440,
+        height: 960,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await send("Page.navigate", { url: fullUrl });
+      await new Promise((r) => setTimeout(r, 4000));
+
+      const captured = {};
+      for (const item of clips) {
+        const boxRes = await send("Runtime.evaluate", {
+          expression: `(() => { const el = document.querySelector(${JSON.stringify(item.selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return { y: Math.max(0, Math.round(r.top + window.scrollY)), h: Math.round(r.height) }; })()`,
+          returnByValue: true,
+        });
+        const box = boxRes && boxRes.result && boxRes.result.value;
+        if (!box) continue;
+        const shot = await send("Page.captureScreenshot", {
+          format: "png",
+          captureBeyondViewport: true,
+          clip: {
+            x: 0,
+            y: Math.max(0, box.y - 12),
+            width: 1440,
+            height: Math.min(1200, Math.max(420, box.h + 16)),
+            scale: 1,
+          },
+        });
+        if (shot && shot.data) {
+          fs.writeFileSync(item.outPath, Buffer.from(shot.data, "base64"));
+          captured[item.name] = true;
+        }
+      }
+      ws.close();
+      cleanup();
+      resolve(captured);
+    } catch {
+      cleanup();
+      resolve({});
+    }
+  });
+}
+
 function captureScreenshot(browserPath, fullUrl, outputFile) {
   return new Promise((resolve) => {
     const args = [
@@ -140,7 +252,7 @@ function captureScreenshot(browserPath, fullUrl, outputFile) {
       "--no-sandbox",
       "--hide-scrollbars",
       "--window-size=1440,960",
-      "--virtual-time-budget=4500",
+      "--virtual-time-budget=7500",
       `--screenshot=${outputFile}`,
       fullUrl,
     ];
@@ -343,6 +455,17 @@ function writeReports(summary) {
     mdLines.push("");
   }
 
+  for (const s of summary.visualSections || []) {
+    mdLines.push(`### ${s.name} (\`${s.path}\`)`);
+    mdLines.push("");
+    mdLines.push(`- **How it works**: ${s.howItWorks}`);
+    if (s.screenshot) {
+      mdLines.push("");
+      mdLines.push(`![${s.name}](${s.screenshot})`);
+    }
+    mdLines.push("");
+  }
+
   fs.writeFileSync(path.join(BENCH_DIR, "BENCHMARK.md"), mdLines.join("\n"), "utf8");
 
   // 2. HTML Visual Dashboard (benchmark/report.html)
@@ -368,14 +491,18 @@ function writeReports(summary) {
     )
     .join("");
 
-  const cardsHtml = summary.results
-    .filter((r) => r.screenshot)
+  const allVisualCards = [
+    ...summary.results.filter((r) => r.screenshot),
+    ...(summary.visualSections || []).filter((s) => s.screenshot),
+  ];
+
+  const cardsHtml = allVisualCards
     .map(
       (r) => `
       <article class="section-card">
         <div class="shot-wrap">
           <img src="${escapeHtml(r.screenshot)}" alt="${escapeHtml(r.name)} screenshot" loading="lazy" />
-          <span class="shot-badge">${r.rps} req/s &middot; ${r.avgMs} ms</span>
+          ${r.rps ? `<span class="shot-badge">${r.rps} req/s &middot; ${r.avgMs} ms</span>` : `<span class="shot-badge">Interactive Section</span>`}
         </div>
         <div class="card-body">
           <h3>${escapeHtml(r.name)}</h3>
@@ -515,6 +642,13 @@ async function main() {
     { name: "Client Router", path: "/js/script.js" },
   ];
 
+  const visualSections = listingId
+    ? [
+        { name: "Location Map", path: `/listings/${listingId}#location-section`, selector: "#location-section" },
+        { name: "Reviews Section", path: `/listings/${listingId}#reviews-section`, selector: "#reviews-section" },
+      ]
+    : [];
+
   // Capture live screenshots of every visual section if browser is present
   const browserPath = opts.screenshots ? findBrowserExecutable() : null;
   if (opts.screenshots && browserPath) {
@@ -525,11 +659,35 @@ async function main() {
       const outPath = path.join(SCREENSHOTS_DIR, doc.screenshotFile);
       if (doc.preserveIfExists && fs.existsSync(outPath) && fs.statSync(outPath).size > 0) {
         r.screenshotRel = `screenshots/${doc.screenshotFile}`;
+        r.screenshot = r.screenshotRel;
+        r.howItWorks = doc.howItWorks;
         continue;
       }
       const shot = await captureScreenshot(browserPath, new URL(r.path, opts.url).toString(), outPath);
       if (shot.ok) {
         r.screenshotRel = `screenshots/${doc.screenshotFile}`;
+        r.screenshot = r.screenshotRel;
+      }
+      r.howItWorks = doc.howItWorks;
+    }
+
+    if (visualSections.length) {
+      const clips = visualSections.map((s) => ({
+        name: s.name,
+        selector: s.selector,
+        outPath: path.join(SCREENSHOTS_DIR, SECTION_DOCS[s.name].screenshotFile),
+      }));
+      const captured = await captureSectionClipsCdp(
+        browserPath,
+        new URL(`/listings/${listingId}`, opts.url).toString(),
+        clips
+      );
+      for (const s of visualSections) {
+        const doc = SECTION_DOCS[s.name];
+        if (captured[s.name]) {
+          s.screenshot = `screenshots/${doc.screenshotFile}`;
+        }
+        s.howItWorks = doc.howItWorks;
       }
     }
   }
@@ -565,8 +723,11 @@ async function main() {
     totalErrors,
     avgRps,
     imageAudit,
-    screenshotsCaptured: results.filter((r) => r.screenshot).length,
+    screenshotsCaptured:
+      results.filter((r) => r.screenshot).length +
+      visualSections.filter((s) => s.screenshot).length,
     results,
+    visualSections,
   };
 
   if (opts.report) {
