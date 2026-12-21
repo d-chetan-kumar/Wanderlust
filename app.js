@@ -63,15 +63,43 @@ async function syncSeedMetadata() {
   }
 }
 
-async function main() {
-  await mongoose.connect(MONGO_URL);
-  console.log("Connected to MongoDB");
-  await syncSeedMetadata();
+let connectPromise = null;
+let seedSynced = false;
+
+async function ensureDbConnected() {
+  if (mongoose.connection.readyState === 1) {
+    return;
+  }
+  if (process.env.VERCEL && !process.env.MONGO_URL) {
+    throw new ExpressError(
+      500,
+      "MONGO_URL environment variable is not configured on Vercel."
+    );
+  }
+  if (!connectPromise) {
+    connectPromise = mongoose
+      .connect(MONGO_URL, { serverSelectionTimeoutMS: 8000 })
+      .then(async () => {
+        console.log("Connected to MongoDB");
+        if (!seedSynced) {
+          seedSynced = true;
+          await syncSeedMetadata();
+        }
+      })
+      .catch((err) => {
+        connectPromise = null;
+        throw err;
+      });
+  }
+  await connectPromise;
 }
 
-main().catch((err) => {
-  console.log("MongoDB Connection Error:", err);
-});
+// Kick off initial connection in background for local server startup
+if (!process.env.VERCEL) {
+  ensureDbConnected().catch((err) => {
+    console.log("MongoDB Connection Error:", err);
+  });
+}
 
 // Setup view engine and middlewares
 app.set("trust proxy", 1);
@@ -84,13 +112,40 @@ app.use(methodOverride("_method"));
 app.use(express.static(path.join(__dirname, "public")));
 
 // Healthcheck endpoint for cloud platforms & Docker
-app.get("/health", (req, res) => {
+app.get("/health", async (req, res) => {
+  try {
+    await ensureDbConnected();
+  } catch {
+    // Report degraded state below
+  }
   const dbReady = mongoose.connection.readyState === 1;
   res.status(dbReady ? 200 : 503).json({
     status: dbReady ? "ok" : "degraded",
     db: dbReady ? "connected" : "disconnected",
     uptime: Math.round(process.uptime()),
   });
+});
+
+// Ensure template locals always have safe defaults even if DB middleware errors
+app.use((req, res, next) => {
+  res.locals.currUser = null;
+  res.locals.success = null;
+  res.locals.error = null;
+  res.locals.wishlistIds = [];
+  res.locals.currentPath = req.path || "/listings";
+  res.locals.searchQuery = "";
+  res.locals.activeCategory = "";
+  next();
+});
+
+// Ensure MongoDB connection is ready on serverless cold starts before routes run
+app.use(async (req, res, next) => {
+  try {
+    await ensureDbConnected();
+    next();
+  } catch (err) {
+    next(err);
+  }
 });
 
 app.use(attachLocals);

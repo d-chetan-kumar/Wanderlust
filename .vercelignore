@@ -1,0 +1,12 @@
+node_modules
+.git
+.env
+.env*.local
+Dockerfile
+docker-compose.yml
+.dockerignore
+render.yaml
+Procfile
+scripts
+README.md
+*.log

@@ -53,6 +53,7 @@ function setSessionCookie(res, user) {
   res.cookie(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
+    secure: Boolean(process.env.VERCEL),
     maxAge: 7 * 24 * 60 * 60 * 1000,
   });
 }
@@ -66,6 +67,7 @@ function setFlash(res, type, message) {
   res.cookie(FLASH_COOKIE, payload, {
     httpOnly: true,
     sameSite: "lax",
+    secure: Boolean(process.env.VERCEL),
     maxAge: 60 * 1000,
   });
 }

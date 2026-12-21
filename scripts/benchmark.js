@@ -1,33 +1,152 @@
 /**
- * Wanderlust HTTP Benchmark Script
+ * Wanderlust Full-Section Benchmark, Image Audit & Screenshot Report Script
+ *
  * Usage:
  *   npm run bench
- *   node scripts/benchmark.js --url=http://127.0.0.1:8080 --requests=150 --concurrency=15
- *   node scripts/benchmark.js --json
+ *   node scripts/benchmark.js --standalone --requests=60 --concurrency=10
+ *   node scripts/benchmark.js --url=http://127.0.0.1:8080 --requests=100 --concurrency=10
+ *   node scripts/benchmark.js --no-screenshots --json
  */
+const fs = require("fs");
+const path = require("path");
 const http = require("http");
 const https = require("https");
+const { execFile } = require("child_process");
 const { performance } = require("perf_hooks");
+
+const ROOT_DIR = path.resolve(__dirname, "..");
+const BENCH_DIR = path.join(ROOT_DIR, "benchmark");
+const SCREENSHOTS_DIR = path.join(BENCH_DIR, "screenshots");
+
+const SECTION_DOCS = {
+  Healthcheck: {
+    howItWorks:
+      "Express GET /health verifies Mongoose connection readyState (200 OK when connected, 503 degraded otherwise) and returns process uptime for Docker/cloud probes.",
+    screenshotFile: null,
+  },
+  "Explore Grid": {
+    howItWorks:
+      "routes/listing.js queries Listing documents with populated review ratings, computes avgRating, and renders views/listings/index.ejs with wishlist heart toggles and 18% GST price switch.",
+    screenshotFile: "01-explore.png",
+  },
+  "Search Query": {
+    howItWorks:
+      "Builds case-insensitive escaped regex filters across title, location, country, description, and category via GET /listings?q=..., rendered smoothly via client-side soft navigation.",
+    screenshotFile: "02-search-query.png",
+  },
+  "Filtered + Sort": {
+    howItWorks:
+      "Applies category, price range (minPrice/maxPrice), guest capacity, and sorting (price_asc, price_desc, rating_desc, newest) from the Filters modal.",
+    screenshotFile: "03-filtered-stays.png",
+  },
+  "Listing Detail": {
+    howItWorks:
+      "Populates listing reviews & upcoming confirmed bookings, renders proportional photo + lightbox modal, amenities, interactive Leaflet map, live booking calculator, and 5-star review form.",
+    screenshotFile: "04-listing-detail.png",
+  },
+  "Add Listing Form": {
+    howItWorks:
+      "Renders views/listings/new.ejs with live Cover Preview (script.js), category selector, guest/room capacity, amenities checkboxes, and Joi validation on POST /listings.",
+    screenshotFile: "05-add-listing.png",
+  },
+  "Edit Listing Form": {
+    howItWorks:
+      "Loads existing stay metadata into views/listings/edit.ejs with owner guard, pre-checked amenities, image preview, and method-override PUT /listings/:id.",
+    screenshotFile: "06-edit-listing.png",
+  },
+  "Trips Page": {
+    howItWorks:
+      "routes/booking.js loads confirmed and cancelled Booking documents (by user ID or guest cookie), displaying check-in/checkout cards, total paid with 18% GST, and cancellation.",
+    screenshotFile: "07-trips.png",
+  },
+  "Wishlists Page": {
+    howItWorks:
+      "routes/user.js renders saved User.wishlist stays from MongoDB when logged in, or hydrates guest localStorage IDs dynamically via GET /listings/api/batch.",
+    screenshotFile: "08-wishlists.png",
+  },
+  "Log in Page": {
+    howItWorks:
+      "Split-card auth UI (views/users/login.ejs) verifying scrypt password hashes and issuing HMAC-SHA256 signed httpOnly session cookies via utils/auth.js.",
+    screenshotFile: "09-login.png",
+  },
+  "Sign up Page": {
+    howItWorks:
+      "Creates new User accounts in MongoDB with salted crypto.scryptSync password hashing, sets session cookie, and redirects back to the user's flow.",
+    screenshotFile: "10-signup.png",
+  },
+  Stylesheet: {
+    howItWorks:
+      "Static Express middleware serves public/css/style.css with Wanderlust theme tokens, two-row navbar, responsive card grid, and fade transitions.",
+    screenshotFile: null,
+  },
+  "Client Router": {
+    howItWorks:
+      "public/js/script.js intercepts internal links/GET forms for soft navigation with top progress bar, hover prefetch cache, modal body-portaling, tax switch, and booking math.",
+    screenshotFile: null,
+  },
+};
 
 function parseArgs(argv) {
   const opts = {
     url: process.env.BASE_URL || "http://127.0.0.1:8080",
-    requests: 100,
+    requests: 60,
     concurrency: 10,
     json: false,
     standalone: false,
+    screenshots: true,
+    report: true,
   };
 
   for (const arg of argv) {
     if (arg === "--json") opts.json = true;
     else if (arg === "--standalone") opts.standalone = true;
+    else if (arg === "--no-screenshots") opts.screenshots = false;
+    else if (arg === "--no-report") opts.report = false;
     else if (arg.startsWith("--url=")) opts.url = arg.slice(6);
-    else if (arg.startsWith("--requests=")) opts.requests = Math.max(1, Number(arg.slice(11)) || 100);
-    else if (arg.startsWith("-n=")) opts.requests = Math.max(1, Number(arg.slice(3)) || 100);
+    else if (arg.startsWith("--requests=")) opts.requests = Math.max(1, Number(arg.slice(11)) || 60);
+    else if (arg.startsWith("-n=")) opts.requests = Math.max(1, Number(arg.slice(3)) || 60);
     else if (arg.startsWith("--concurrency=")) opts.concurrency = Math.max(1, Number(arg.slice(14)) || 10);
     else if (arg.startsWith("-c=")) opts.concurrency = Math.max(1, Number(arg.slice(3)) || 10);
   }
   return opts;
+}
+
+function findBrowserExecutable() {
+  const candidates = [
+    process.env.CHROME_PATH,
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  ].filter(Boolean);
+
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
+function captureScreenshot(browserPath, fullUrl, outputFile) {
+  return new Promise((resolve) => {
+    const args = [
+      "--headless=new",
+      "--disable-gpu",
+      "--no-sandbox",
+      "--hide-scrollbars",
+      "--window-size=1440,960",
+      "--virtual-time-budget=4500",
+      `--screenshot=${outputFile}`,
+      fullUrl,
+    ];
+    execFile(browserPath, args, { timeout: 25000 }, (err) => {
+      const ok = !err && fs.existsSync(outputFile) && fs.statSync(outputFile).size > 0;
+      resolve({ ok, file: outputFile, error: err ? err.message : null });
+    });
+  });
 }
 
 function requestOnce(fullUrl, agent) {
@@ -36,30 +155,23 @@ function requestOnce(fullUrl, agent) {
     const client = parsed.protocol === "https:" ? https : http;
     const t0 = performance.now();
 
-    const req = client.get(
-      parsed,
-      { agent, timeout: 10000 },
-      (res) => {
-        let bytes = 0;
-        res.on("data", (chunk) => {
-          bytes += chunk.length;
+    const req = client.get(parsed, { agent, timeout: 10000 }, (res) => {
+      let bytes = 0;
+      res.on("data", (chunk) => {
+        bytes += chunk.length;
+      });
+      res.on("end", () => {
+        const ms = performance.now() - t0;
+        resolve({
+          ok: res.statusCode >= 200 && res.statusCode < 400,
+          status: res.statusCode,
+          ms,
+          bytes,
         });
-        res.on("end", () => {
-          const ms = performance.now() - t0;
-          resolve({
-            ok: res.statusCode >= 200 && res.statusCode < 400,
-            status: res.statusCode,
-            ms,
-            bytes,
-          });
-        });
-      }
-    );
-
-    req.on("timeout", () => {
-      req.destroy(new Error("Request timeout"));
+      });
     });
 
+    req.on("timeout", () => req.destroy(new Error("Request timeout")));
     req.on("error", (err) => {
       resolve({
         ok: false,
@@ -69,6 +181,21 @@ function requestOnce(fullUrl, agent) {
         error: err.message,
       });
     });
+  });
+}
+
+function checkHeadStatus(url) {
+  return new Promise((resolve) => {
+    const client = url.startsWith("https:") ? https : http;
+    const req = client.request(url, { method: "HEAD", timeout: 6000 }, (res) => {
+      resolve({ url, status: res.statusCode, ok: res.statusCode >= 200 && res.statusCode < 400 });
+    });
+    req.on("timeout", () => {
+      req.destroy();
+      resolve({ url, status: 0, ok: false });
+    });
+    req.on("error", () => resolve({ url, status: 0, ok: false }));
+    req.end();
   });
 }
 
@@ -88,11 +215,32 @@ async function discoverListingPath(baseUrl, agent) {
         res.on("data", (c) => (html += c));
         res.on("end", () => {
           const match = html.match(/\/listings\/([a-f0-9]{24})/i);
-          resolve(match ? `/listings/${match[1]}` : null);
+          resolve(match ? match[1] : null);
         });
       })
       .on("error", () => resolve(null));
   });
+}
+
+async function auditImages() {
+  try {
+    const seedData = require("../init/data.js").data;
+    const authHeroes = [
+      { title: "Login Hero", image: { url: "https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=1200&q=80" } },
+      { title: "Signup Hero", image: { url: "https://images.unsplash.com/photo-1666877769199-bd1110d33a25?auto=format&fit=crop&w=1200&q=80" } },
+    ];
+    const items = [...seedData, ...authHeroes];
+    const checks = await Promise.all(
+      items.map(async (item) => {
+        const res = await checkHeadStatus(item.image.url);
+        return { title: item.title, category: item.category || "Auth", ...res };
+      })
+    );
+    const okCount = checks.filter((c) => c.ok).length;
+    return { total: checks.length, okCount, failed: checks.filter((c) => !c.ok), sample: checks.slice(0, 6) };
+  } catch (err) {
+    return { total: 0, okCount: 0, failed: [], sample: [], error: err.message };
+  }
 }
 
 async function benchmarkRoute(baseUrl, route, totalRequests, concurrency, agent) {
@@ -103,7 +251,6 @@ async function benchmarkRoute(baseUrl, route, totalRequests, concurrency, agent)
   let totalBytes = 0;
   let nextIndex = 0;
 
-  // Warmup 3 requests
   for (let w = 0; w < 3; w++) {
     await requestOnce(target, agent);
   }
@@ -143,7 +290,170 @@ async function benchmarkRoute(baseUrl, route, totalRequests, concurrency, agent)
     p99Ms: Number(percentile(latencies, 99).toFixed(2)),
     maxMs: Number((latencies[latencies.length - 1] || 0).toFixed(2)),
     avgKb: Number(((totalBytes / (okCount || 1)) / 1024).toFixed(1)),
+    howItWorks: (SECTION_DOCS[route.name] || {}).howItWorks || "",
+    screenshot: route.screenshotRel || null,
   };
+}
+
+function escapeHtml(str = "") {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function writeReports(summary) {
+  fs.mkdirSync(BENCH_DIR, { recursive: true });
+
+  // 1. Markdown report (benchmark/BENCHMARK.md)
+  const mdLines = [
+    "# Wanderlust Benchmark & Section Walkthrough",
+    "",
+    `- **Generated**: ${summary.generatedAt}`,
+    `- **Target**: \`${summary.url}\``,
+    `- **Requests / route**: ${summary.requestsPerRoute} (concurrency: ${summary.concurrency})`,
+    `- **Total Requests**: ${summary.totalReqs} | **Errors**: ${summary.totalErrors} | **Mean Throughput**: ${summary.avgRps} req/s`,
+    `- **Section & Listing Photos Audited**: ${summary.imageAudit.okCount} / ${summary.imageAudit.total} returning HTTP 200`,
+    "",
+    "## Performance Metrics",
+    "",
+    "| Section | Endpoint | Req/s | Avg (ms) | P50 (ms) | P95 (ms) | P99 (ms) | Size (KB) | OK / Err |",
+    "|---|---|---:|---:|---:|---:|---:|---:|---:|",
+    ...summary.results.map(
+      (r) =>
+        `| ${r.name} | \`${r.path}\` | ${r.rps} | ${r.avgMs} | ${r.p50Ms} | ${r.p95Ms} | ${r.p99Ms} | ${r.avgKb} | ${r.ok}/${r.errors} |`
+    ),
+    "",
+    "## How Each Section Works (with Screenshots)",
+    "",
+  ];
+
+  for (const r of summary.results) {
+    mdLines.push(`### ${r.name} (\`${r.path}\`)`);
+    mdLines.push("");
+    mdLines.push(`- **How it works**: ${r.howItWorks}`);
+    mdLines.push(`- **Benchmark**: **${r.rps} req/s** | Avg: ${r.avgMs} ms | P95: ${r.p95Ms} ms | Payload: ${r.avgKb} KB`);
+    if (r.screenshot) {
+      mdLines.push("");
+      mdLines.push(`![${r.name}](${r.screenshot})`);
+    }
+    mdLines.push("");
+  }
+
+  fs.writeFileSync(path.join(BENCH_DIR, "BENCHMARK.md"), mdLines.join("\n"), "utf8");
+
+  // 2. HTML Visual Dashboard (benchmark/report.html)
+  const maxRps = Math.max(...summary.results.map((r) => r.rps), 1);
+  const rowsHtml = summary.results
+    .map(
+      (r) => `
+      <tr>
+        <td><strong>${escapeHtml(r.name)}</strong><br><code class="path">${escapeHtml(r.path)}</code></td>
+        <td>
+          <div class="bar-wrap">
+            <div class="bar" style="width:${Math.max(4, Math.round((r.rps / maxRps) * 100))}%"></div>
+            <span>${r.rps} req/s</span>
+          </div>
+        </td>
+        <td>${r.avgMs} ms</td>
+        <td>${r.p50Ms} ms</td>
+        <td>${r.p95Ms} ms</td>
+        <td>${r.p99Ms} ms</td>
+        <td>${r.avgKb} KB</td>
+        <td><span class="pill ${r.errors === 0 ? "ok" : "err"}">${r.ok}/${r.errors}</span></td>
+      </tr>`
+    )
+    .join("");
+
+  const cardsHtml = summary.results
+    .filter((r) => r.screenshot)
+    .map(
+      (r) => `
+      <article class="section-card">
+        <div class="shot-wrap">
+          <img src="${escapeHtml(r.screenshot)}" alt="${escapeHtml(r.name)} screenshot" loading="lazy" />
+          <span class="shot-badge">${r.rps} req/s &middot; ${r.avgMs} ms</span>
+        </div>
+        <div class="card-body">
+          <h3>${escapeHtml(r.name)}</h3>
+          <div class="endpoint"><code>${escapeHtml(r.path)}</code></div>
+          <p>${escapeHtml(r.howItWorks)}</p>
+        </div>
+      </article>`
+    )
+    .join("");
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wanderlust Benchmark &amp; Section Report</title>
+  <style>
+    body { font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif; margin: 0; background: #f7f7f7; color: #222; }
+    .wrap { max-width: 1240px; margin: 0 auto; padding: 32px 24px 64px; }
+    .hero { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 24px; }
+    .hero h1 { margin: 0 0 6px; font-size: 1.9rem; }
+    .muted { color: #6a6a6a; font-size: 0.92rem; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin-bottom: 28px; }
+    .kpi { background: #fff; border: 1px solid #ebebeb; border-radius: 14px; padding: 16px 18px; }
+    .kpi .label { font-size: 0.78rem; color: #6a6a6a; text-transform: uppercase; letter-spacing: .04em; font-weight: 700; }
+    .kpi .val { font-size: 1.55rem; font-weight: 800; margin-top: 4px; color: #222; }
+    .kpi .val.accent { color: #ff385c; }
+    .panel { background: #fff; border: 1px solid #ebebeb; border-radius: 16px; overflow: hidden; margin-bottom: 32px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid #f0f0f0; vertical-align: middle; }
+    th { background: #fafafa; font-size: 0.78rem; text-transform: uppercase; color: #6a6a6a; letter-spacing: .03em; }
+    code.path { font-size: 0.78rem; color: #6a6a6a; }
+    .bar-wrap { display: flex; align-items: center; gap: 8px; min-width: 170px; }
+    .bar { height: 8px; border-radius: 999px; background: linear-gradient(90deg, #ff385c, #e31c5f); }
+    .pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; }
+    .pill.ok { background: #dcfce7; color: #166534; }
+    .pill.err { background: #fee2e2; color: #991b1b; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 20px; }
+    .section-card { background: #fff; border: 1px solid #ebebeb; border-radius: 16px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,0.04); }
+    .shot-wrap { position: relative; background: #eee; border-bottom: 1px solid #ebebeb; }
+    .shot-wrap img { width: 100%; height: 230px; object-fit: cover; object-position: top; display: block; }
+    .shot-badge { position: absolute; top: 10px; right: 10px; background: rgba(34,34,34,0.86); color: #fff; padding: 4px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 700; }
+    .card-body { padding: 16px 18px; }
+    .card-body h3 { margin: 0 0 4px; font-size: 1.05rem; }
+    .card-body .endpoint { margin-bottom: 8px; color: #e31c5f; font-size: 0.82rem; }
+    .card-body p { margin: 0; font-size: 0.88rem; line-height: 1.5; color: #444; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hero">
+      <div>
+        <h1>Wanderlust Benchmark &amp; Section Report</h1>
+        <div class="muted">Target: <code>${escapeHtml(summary.url)}</code> &middot; Generated ${escapeHtml(summary.generatedAt)}</div>
+      </div>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi"><div class="label">Total Requests</div><div class="val">${summary.totalReqs}</div></div>
+      <div class="kpi"><div class="label">Mean Throughput</div><div class="val accent">${summary.avgRps} req/s</div></div>
+      <div class="kpi"><div class="label">Errors</div><div class="val">${summary.totalErrors}</div></div>
+      <div class="kpi"><div class="label">Verified Images</div><div class="val">${summary.imageAudit.okCount} / ${summary.imageAudit.total}</div></div>
+    </div>
+
+    <div class="panel">
+      <table>
+        <thead>
+          <tr><th>Section</th><th>Throughput</th><th>Avg</th><th>P50</th><th>P95</th><th>P99</th><th>Size</th><th>OK/Err</th></tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </div>
+
+    <h2 style="margin:0 0 16px;">Section Walkthrough &amp; Live Screenshots</h2>
+    <div class="grid">${cardsHtml}</div>
+  </div>
+</body>
+</html>`;
+
+  fs.writeFileSync(path.join(BENCH_DIR, "report.html"), html, "utf8");
 }
 
 function pad(val, len, right = false) {
@@ -185,24 +495,49 @@ async function main() {
     process.exit(1);
   }
 
-  const detailPath = await discoverListingPath(opts.url, agent);
+  const listingId = await discoverListingPath(opts.url, agent);
 
   const routes = [
     ...(hasHealthRoute ? [{ name: "Healthcheck", path: "/health" }] : []),
     { name: "Explore Grid", path: "/listings" },
     { name: "Search Query", path: "/listings?q=Villa" },
     { name: "Filtered + Sort", path: "/listings?category=Beachfront&sort=price_asc" },
-    ...(detailPath ? [{ name: "Listing Detail", path: detailPath }] : []),
+    ...(listingId ? [{ name: "Listing Detail", path: `/listings/${listingId}` }] : []),
+    { name: "Add Listing Form", path: "/listings/new" },
+    ...(listingId ? [{ name: "Edit Listing Form", path: `/listings/${listingId}/edit` }] : []),
     { name: "Trips Page", path: "/trips" },
     { name: "Wishlists Page", path: "/wishlists" },
+    { name: "Log in Page", path: "/login" },
+    { name: "Sign up Page", path: "/signup" },
     { name: "Stylesheet", path: "/css/style.css" },
     { name: "Client Router", path: "/js/script.js" },
   ];
 
-  const results = [];
-  for (const route of routes) {
-    results.push(await benchmarkRoute(opts.url, route, opts.requests, opts.concurrency, agent));
+  // Capture live screenshots of every visual section if browser is present
+  const browserPath = opts.screenshots ? findBrowserExecutable() : null;
+  if (opts.screenshots && browserPath) {
+    fs.mkdirSync(SCREENSHOTS_DIR, { recursive: true });
+    for (const r of routes) {
+      const doc = SECTION_DOCS[r.name];
+      if (!doc || !doc.screenshotFile) continue;
+      const outPath = path.join(SCREENSHOTS_DIR, doc.screenshotFile);
+      const shot = await captureScreenshot(browserPath, new URL(r.path, opts.url).toString(), outPath);
+      if (shot.ok) {
+        r.screenshotRel = `screenshots/${doc.screenshotFile}`;
+      }
+    }
   }
+
+  const [results, imageAudit] = await Promise.all([
+    (async () => {
+      const out = [];
+      for (const route of routes) {
+        out.push(await benchmarkRoute(opts.url, route, opts.requests, opts.concurrency, agent));
+      }
+      return out;
+    })(),
+    auditImages(),
+  ]);
 
   agent.destroy();
   if (standaloneServer) {
@@ -215,8 +550,25 @@ async function main() {
   const totalErrors = results.reduce((s, r) => s + r.errors, 0);
   const avgRps = Number((results.reduce((s, r) => s + r.rps, 0) / results.length).toFixed(1));
 
+  const summary = {
+    generatedAt: new Date().toISOString(),
+    url: opts.url,
+    requestsPerRoute: opts.requests,
+    concurrency: opts.concurrency,
+    totalReqs,
+    totalErrors,
+    avgRps,
+    imageAudit,
+    screenshotsCaptured: results.filter((r) => r.screenshot).length,
+    results,
+  };
+
+  if (opts.report) {
+    writeReports(summary);
+  }
+
   if (opts.json) {
-    console.log(JSON.stringify({ url: opts.url, concurrency: opts.concurrency, totalReqs, totalErrors, avgRps, results }, null, 2));
+    console.log(JSON.stringify(summary, null, 2));
   } else {
     console.log("");
     console.log(`Wanderlust Benchmark -> ${opts.url} (${opts.requests} reqs/route, concurrency=${opts.concurrency})`);
@@ -231,7 +583,12 @@ async function main() {
       );
     }
     console.log("-".repeat(98));
-    console.log(`Total requests: ${totalReqs} | Errors: ${totalErrors} | Mean throughput: ${avgRps} req/s`);
+    console.log(
+      `Total requests: ${totalReqs} | Errors: ${totalErrors} | Mean throughput: ${avgRps} req/s | Images 200: ${imageAudit.okCount}/${imageAudit.total} | Screenshots: ${summary.screenshotsCaptured}`
+    );
+    if (opts.report) {
+      console.log(`Reports written: benchmark/BENCHMARK.md & benchmark/report.html`);
+    }
     console.log("");
   }
 

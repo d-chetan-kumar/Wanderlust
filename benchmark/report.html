@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wanderlust Benchmark &amp; Section Report</title>
+  <style>
+    body { font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif; margin: 0; background: #f7f7f7; color: #222; }
+    .wrap { max-width: 1240px; margin: 0 auto; padding: 32px 24px 64px; }
+    .hero { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 24px; }
+    .hero h1 { margin: 0 0 6px; font-size: 1.9rem; }
+    .muted { color: #6a6a6a; font-size: 0.92rem; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin-bottom: 28px; }
+    .kpi { background: #fff; border: 1px solid #ebebeb; border-radius: 14px; padding: 16px 18px; }
+    .kpi .label { font-size: 0.78rem; color: #6a6a6a; text-transform: uppercase; letter-spacing: .04em; font-weight: 700; }
+    .kpi .val { font-size: 1.55rem; font-weight: 800; margin-top: 4px; color: #222; }
+    .kpi .val.accent { color: #ff385c; }
+    .panel { background: #fff; border: 1px solid #ebebeb; border-radius: 16px; overflow: hidden; margin-bottom: 32px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid #f0f0f0; vertical-align: middle; }
+    th { background: #fafafa; font-size: 0.78rem; text-transform: uppercase; color: #6a6a6a; letter-spacing: .03em; }
+    code.path { font-size: 0.78rem; color: #6a6a6a; }
+    .bar-wrap { display: flex; align-items: center; gap: 8px; min-width: 170px; }
+    .bar { height: 8px; border-radius: 999px; background: linear-gradient(90deg, #ff385c, #e31c5f); }
+    .pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; }
+    .pill.ok { background: #dcfce7; color: #166534; }
+    .pill.err { background: #fee2e2; color: #991b1b; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 20px; }
+    .section-card { background: #fff; border: 1px solid #ebebeb; border-radius: 16px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,0.04); }
+    .shot-wrap { position: relative; background: #eee; border-bottom: 1px solid #ebebeb; }
+    .shot-wrap img { width: 100%; height: 230px; object-fit: cover; object-position: top; display: block; }
+    .shot-badge { position: absolute; top: 10px; right: 10px; background: rgba(34,34,34,0.86); color: #fff; padding: 4px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 700; }
+    .card-body { padding: 16px 18px; }
+    .card-body h3 { margin: 0 0 4px; font-size: 1.05rem; }
+    .card-body .endpoint { margin-bottom: 8px; color: #e31c5f; font-size: 0.82rem; }
+    .card-body p { margin: 0; font-size: 0.88rem; line-height: 1.5; color: #444; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hero">
+      <div>
+        <h1>Wanderlust Benchmark &amp; Section Report</h1>
+        <div class="muted">Target: <code>http://127.0.0.1:58325</code> &middot; Generated 2026-12-21T12:00:08.318Z</div>
+      </div>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi"><div class="label">Total Requests</div><div class="val">520</div></div>
+      <div class="kpi"><div class="label">Mean Throughput</div><div class="val accent">269.1 req/s</div></div>
+      <div class="kpi"><div class="label">Errors</div><div class="val">0</div></div>
+      <div class="kpi"><div class="label">Verified Images</div><div class="val">31 / 31</div></div>
+    </div>
+
+    <div class="panel">
+      <table>
+        <thead>
+          <tr><th>Section</th><th>Throughput</th><th>Avg</th><th>P50</th><th>P95</th><th>P99</th><th>Size</th><th>OK/Err</th></tr>
+        </thead>
+        <tbody>
+      <tr>
+        <td><strong>Healthcheck</strong><br><code class="path">/health</code></td>
+        <td>
+          <div class="bar-wrap">
+            <div class="bar" style="width:100%"></div>
+            <span>1398.6 req/s</span>
+          </div>
+        </td>
+        <td>5.44 ms</td>
+        <td>5.62 ms</td>
+        <td>7.33 ms</td>
+        <td>7.71 ms</td>
+        <td>0 KB</td>
+        <td><span class="pill ok">40/0</span></td>
+      </tr>
+      <tr>
+        <td><strong>Explore Grid</strong><br><code class="path">/listings</code></td>
+        <td>
+          <div class="bar-wrap">
+            <div class="bar" style="width:4%"></div>
+            <span>58.3 req/s</span>
+          </div>
+        </td>
+        <td>133.11 ms</td>
+        <td>140.19 ms</td>
+        <td>173.88 ms</td>
+        <td>185.05 ms</td>
+        <td>87.7 KB</td>
+        <td><span class="pill ok">40/0</span></td>
+      </tr>
+      <tr>
+        <td><strong>Search Query</strong><br><code class="path">/listings?q=Villa</code></td>
+        <td>
+          <div class="bar-wrap">
+            <div class="bar" style="width:7%"></div>
+            <span>92.6 req/s</span>
+          </div>
+        </td>
+        <td>86.09 ms</td>
+        <td>81 ms</td>
+        <td>100.5 ms</td>
+        <td>100.95 ms</td>
+        <td>26 KB</td>
+        <td><span class="pill ok">40/0</span></td>
+      </tr>
+      <tr>
+        <td><strong>Filtered + Sort</strong><br><code class="path">/listings?category=Beachfront&amp;sort=price_asc</code></td>
+        <td>
+          <div class="bar-wrap">
+            <div class="bar" style="width:6%"></div>
+            <span>84.2 req/s</span>
+          </div>
+        </td>
+        <td>94.75 ms</td>
+        <td>91.42 ms</td>
+        <td>112.22 ms</td>
+        <td>112.73 ms</td>
+        <td>26 KB</td>
+        <td><span class="pill ok">40/0</span></td>
+      </tr>
+      <tr>
+        <td><strong>Listing Detail</strong><br><code class="path">/listings/684afd7ade49e84702824462</code></td>
+        <td>
+          <div class="bar-wrap">
+            <div class="bar" style="width:4%"></div>
+            <span>59.8 req/s</span>
+          </div>
+        </td>
+        <td>128.76 ms</td>
+        <td>111.73 ms</td>
+        <td>197.64 ms</td>
+        <td>198.31 ms</td>
+        <td>35.5 KB</td>
+        <td><span class="pill ok">40/0</span></td>
+      </tr>
+      <tr>
+        <td><strong>Add Listing Form</strong><br><code class="path">/listings/new</code></td>
+        <td>
+          <div class="bar-wrap">
+            <div class="bar" style="width:7%"></div>
+            <span>94.8 req/s</span>
+          </div>
+        </td>
+        <td>84.13 ms</td>
+        <td>84.52 ms</td>
+        <td>92.76 ms</td>
+        <td>93.94 ms</td>
+        <td>23 KB</td>
+        <td><span class="pill ok">40/0</span></td>
+      </tr>
+      <tr>
+        <td><strong>Edit Listing Form</strong><br><code class="path">/listings/684afd7ade49e84702824462/edit</code></td>
+        <td>
+          <div class="bar-wrap">
+            <div class="bar" style="width:5%"></div>
+            <span>76.4 req/s</span>
+          </div>
+        </td>
+        <td>104.38 ms</td>
+        <td>103.01 ms</td>
+        <td>118.47 ms</td>
+        <td>119.03 ms</td>
+        <td>23.1 KB</td>
+        <td><span class="pill ok">40/0</span></td>
+      </tr>
+      <tr>
+        <td><strong>Trips Page</strong><br><code class="path">/trips</code></td>
+        <td>
+          <div class="bar-wrap">
+            <div class="bar" style="width:7%"></div>
+            <span>94.2 req/s</span>
+          </div>
+        </td>
+        <td>84.69 ms</td>
+        <td>90.89 ms</td>
+        <td>99.41 ms</td>
+        <td>101.02 ms</td>
+        <td>10.4 KB</td>
+        <td><span class="pill ok">40/0</span></td>
+      </tr>
+      <tr>
+        <td><strong>Wishlists Page</strong><br><code class="path">/wishlists</code></td>
+        <td>
+          <div class="bar-wrap">
+            <div class="bar" style="width:7%"></div>
+            <span>93.6 req/s</span>
+          </div>
+        </td>
+        <td>85.25 ms</td>
+        <td>84.95 ms</td>
+        <td>99.05 ms</td>
+        <td>99.16 ms</td>
+        <td>10.4 KB</td>
+        <td><span class="pill ok">40/0</span></td>
+      </tr>
+      <tr>
+        <td><strong>Log in Page</strong><br><code class="path">/login</code></td>
+        <td>
+          <div class="bar-wrap">
+            <div class="bar" style="width:7%"></div>
+            <span>101.1 req/s</span>
+          </div>
+        </td>
+        <td>78.66 ms</td>
+        <td>75.96 ms</td>
+        <td>88.77 ms</td>
+        <td>88.9 ms</td>
+        <td>11.7 KB</td>
+        <td><span class="pill ok">40/0</span></td>
+      </tr>
+      <tr>
+        <td><strong>Sign up Page</strong><br><code class="path">/signup</code></td>
+        <td>
+          <div class="bar-wrap">
+            <div class="bar" style="width:7%"></div>
+            <span>99.2 req/s</span>
+          </div>
+        </td>
+        <td>80.32 ms</td>
+        <td>78.53 ms</td>
+        <td>98.07 ms</td>
+        <td>100.1 ms</td>
+        <td>12.1 KB</td>
+        <td><span class="pill ok">40/0</span></td>
+      </tr>
+      <tr>
+        <td><strong>Stylesheet</strong><br><code class="path">/css/style.css</code></td>
+        <td>
+          <div class="bar-wrap">
+            <div class="bar" style="width:46%"></div>
+            <span>639.6 req/s</span>
+          </div>
+        </td>
+        <td>12.1 ms</td>
+        <td>12.05 ms</td>
+        <td>16.29 ms</td>
+        <td>18.51 ms</td>
+        <td>14.3 KB</td>
+        <td><span class="pill ok">40/0</span></td>
+      </tr>
+      <tr>
+        <td><strong>Client Router</strong><br><code class="path">/js/script.js</code></td>
+        <td>
+          <div class="bar-wrap">
+            <div class="bar" style="width:43%"></div>
+            <span>606.3 req/s</span>
+          </div>
+        </td>
+        <td>12.73 ms</td>
+        <td>10.81 ms</td>
+        <td>23.77 ms</td>
+        <td>27.43 ms</td>
+        <td>22.1 KB</td>
+        <td><span class="pill ok">40/0</span></td>
+      </tr></tbody>
+      </table>
+    </div>
+
+    <h2 style="margin:0 0 16px;">Section Walkthrough &amp; Live Screenshots</h2>
+    <div class="grid">
+      <article class="section-card">
+        <div class="shot-wrap">
+          <img src="screenshots/01-explore.png" alt="Explore Grid screenshot" loading="lazy" />
+          <span class="shot-badge">58.3 req/s &middot; 133.11 ms</span>
+        </div>
+        <div class="card-body">
+          <h3>Explore Grid</h3>
+          <div class="endpoint"><code>/listings</code></div>
+          <p>routes/listing.js queries Listing documents with populated review ratings, computes avgRating, and renders views/listings/index.ejs with wishlist heart toggles and 18% GST price switch.</p>
+        </div>
+      </article>
+      <article class="section-card">
+        <div class="shot-wrap">
+          <img src="screenshots/02-search-query.png" alt="Search Query screenshot" loading="lazy" />
+          <span class="shot-badge">92.6 req/s &middot; 86.09 ms</span>
+        </div>
+        <div class="card-body">
+          <h3>Search Query</h3>
+          <div class="endpoint"><code>/listings?q=Villa</code></div>
+          <p>Builds case-insensitive escaped regex filters across title, location, country, description, and category via GET /listings?q=..., rendered smoothly via client-side soft navigation.</p>
+        </div>
+      </article>
+      <article class="section-card">
+        <div class="shot-wrap">
+          <img src="screenshots/03-filtered-stays.png" alt="Filtered + Sort screenshot" loading="lazy" />
+          <span class="shot-badge">84.2 req/s &middot; 94.75 ms</span>
+        </div>
+        <div class="card-body">
+          <h3>Filtered + Sort</h3>
+          <div class="endpoint"><code>/listings?category=Beachfront&amp;sort=price_asc</code></div>
+          <p>Applies category, price range (minPrice/maxPrice), guest capacity, and sorting (price_asc, price_desc, rating_desc, newest) from the Filters modal.</p>
+        </div>
+      </article>
+      <article class="section-card">
+        <div class="shot-wrap">
+          <img src="screenshots/04-listing-detail.png" alt="Listing Detail screenshot" loading="lazy" />
+          <span class="shot-badge">59.8 req/s &middot; 128.76 ms</span>
+        </div>
+        <div class="card-body">
+          <h3>Listing Detail</h3>
+          <div class="endpoint"><code>/listings/684afd7ade49e84702824462</code></div>
+          <p>Populates listing reviews &amp; upcoming confirmed bookings, renders proportional photo + lightbox modal, amenities, interactive Leaflet map, live booking calculator, and 5-star review form.</p>
+        </div>
+      </article>
+      <article class="section-card">
+        <div class="shot-wrap">
+          <img src="screenshots/05-add-listing.png" alt="Add Listing Form screenshot" loading="lazy" />
+          <span class="shot-badge">94.8 req/s &middot; 84.13 ms</span>
+        </div>
+        <div class="card-body">
+          <h3>Add Listing Form</h3>
+          <div class="endpoint"><code>/listings/new</code></div>
+          <p>Renders views/listings/new.ejs with live Cover Preview (script.js), category selector, guest/room capacity, amenities checkboxes, and Joi validation on POST /listings.</p>
+        </div>
+      </article>
+      <article class="section-card">
+        <div class="shot-wrap">
+          <img src="screenshots/06-edit-listing.png" alt="Edit Listing Form screenshot" loading="lazy" />
+          <span class="shot-badge">76.4 req/s &middot; 104.38 ms</span>
+        </div>
+        <div class="card-body">
+          <h3>Edit Listing Form</h3>
+          <div class="endpoint"><code>/listings/684afd7ade49e84702824462/edit</code></div>
+          <p>Loads existing stay metadata into views/listings/edit.ejs with owner guard, pre-checked amenities, image preview, and method-override PUT /listings/:id.</p>
+        </div>
+      </article>
+      <article class="section-card">
+        <div class="shot-wrap">
+          <img src="screenshots/07-trips.png" alt="Trips Page screenshot" loading="lazy" />
+          <span class="shot-badge">94.2 req/s &middot; 84.69 ms</span>
+        </div>
+        <div class="card-body">
+          <h3>Trips Page</h3>
+          <div class="endpoint"><code>/trips</code></div>
+          <p>routes/booking.js loads confirmed and cancelled Booking documents (by user ID or guest cookie), displaying check-in/checkout cards, total paid with 18% GST, and cancellation.</p>
+        </div>
+      </article>
+      <article class="section-card">
+        <div class="shot-wrap">
+          <img src="screenshots/08-wishlists.png" alt="Wishlists Page screenshot" loading="lazy" />
+          <span class="shot-badge">93.6 req/s &middot; 85.25 ms</span>
+        </div>
+        <div class="card-body">
+          <h3>Wishlists Page</h3>
+          <div class="endpoint"><code>/wishlists</code></div>
+          <p>routes/user.js renders saved User.wishlist stays from MongoDB when logged in, or hydrates guest localStorage IDs dynamically via GET /listings/api/batch.</p>
+        </div>
+      </article>
+      <article class="section-card">
+        <div class="shot-wrap">
+          <img src="screenshots/09-login.png" alt="Log in Page screenshot" loading="lazy" />
+          <span class="shot-badge">101.1 req/s &middot; 78.66 ms</span>
+        </div>
+        <div class="card-body">
+          <h3>Log in Page</h3>
+          <div class="endpoint"><code>/login</code></div>
+          <p>Split-card auth UI (views/users/login.ejs) verifying scrypt password hashes and issuing HMAC-SHA256 signed httpOnly session cookies via utils/auth.js.</p>
+        </div>
+      </article>
+      <article class="section-card">
+        <div class="shot-wrap">
+          <img src="screenshots/10-signup.png" alt="Sign up Page screenshot" loading="lazy" />
+          <span class="shot-badge">99.2 req/s &middot; 80.32 ms</span>
+        </div>
+        <div class="card-body">
+          <h3>Sign up Page</h3>
+          <div class="endpoint"><code>/signup</code></div>
+          <p>Creates new User accounts in MongoDB with salted crypto.scryptSync password hashing, sets session cookie, and redirects back to the user's flow.</p>
+        </div>
+      </article></div>
+  </div>
+</body>
+</html>
