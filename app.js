@@ -16,7 +16,11 @@ const reviewsRouter = require("./routes/review.js");
 const bookingsRouter = require("./routes/booking.js");
 const usersRouter = require("./routes/user.js");
 
-const MONGO_URL = process.env.MONGO_URL || "mongodb://127.0.0.1:27017/wanderlust";
+const MONGO_URL =
+  process.env.MONGO_URL ||
+  process.env.MONGODB_URI ||
+  process.env.ATLASDB_URL ||
+  "mongodb://127.0.0.1:27017/wanderlust";
 
 async function syncSeedMetadata() {
   const count = await Listing.countDocuments();
@@ -65,33 +69,54 @@ async function syncSeedMetadata() {
 
 let connectPromise = null;
 let seedSynced = false;
+let memoryFallbackLogged = false;
+
+function hasValidMongoScheme(url) {
+  return typeof url === "string" && /^mongodb(\+srv)?:\/\//i.test(url.trim());
+}
 
 async function ensureDbConnected() {
   if (mongoose.connection.readyState === 1) {
-    return;
+    return "mongodb";
   }
-  if (process.env.VERCEL && !process.env.MONGO_URL) {
-    throw new ExpressError(
-      500,
-      "MONGO_URL environment variable is not configured on Vercel."
-    );
+
+  const envUrl =
+    process.env.MONGO_URL ||
+    process.env.MONGODB_URI ||
+    process.env.ATLASDB_URL ||
+    "";
+
+  if (process.env.VERCEL && !hasValidMongoScheme(envUrl)) {
+    if (!memoryFallbackLogged) {
+      memoryFallbackLogged = true;
+      console.warn(
+        "MONGO_URL not configured or invalid on Vercel; serving sample stays from in-memory fallback."
+      );
+    }
+    return "memory";
   }
+
   if (!connectPromise) {
     connectPromise = mongoose
-      .connect(MONGO_URL, { serverSelectionTimeoutMS: 8000 })
+      .connect(MONGO_URL, { serverSelectionTimeoutMS: 6000 })
       .then(async () => {
         console.log("Connected to MongoDB");
         if (!seedSynced) {
           seedSynced = true;
           await syncSeedMetadata();
         }
+        return "mongodb";
       })
       .catch((err) => {
         connectPromise = null;
+        if (process.env.VERCEL) {
+          console.warn("MongoDB unreachable on Vercel; falling back to in-memory store:", err.message);
+          return "memory";
+        }
         throw err;
       });
   }
-  await connectPromise;
+  return connectPromise;
 }
 
 // Kick off initial connection in background for local server startup
@@ -116,11 +141,12 @@ app.get("/health", async (req, res) => {
   try {
     await ensureDbConnected();
   } catch {
-    // Report degraded state below
+    // Report degraded/fallback state below
   }
   const dbReady = mongoose.connection.readyState === 1;
-  res.status(dbReady ? 200 : 503).json({
-    status: dbReady ? "ok" : "degraded",
+  res.status(dbReady || process.env.VERCEL ? 200 : 503).json({
+    status: dbReady ? "ok" : process.env.VERCEL ? "ok" : "degraded",
+    mode: dbReady ? "mongodb" : "memory-fallback",
     db: dbReady ? "connected" : "disconnected",
     uptime: Math.round(process.uptime()),
   });

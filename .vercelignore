@@ -8,5 +8,6 @@ docker-compose.yml
 render.yaml
 Procfile
 scripts
+benchmark
 README.md
 *.log

@@ -1,5 +1,11 @@
 const crypto = require("crypto");
+const mongoose = require("mongoose");
 const User = require("../models/user.js");
+const memoryStore = require("./memoryStore.js");
+
+function isMemoryMode() {
+  return mongoose.connection.readyState !== 1;
+}
 
 const SESSION_SECRET = process.env.SESSION_SECRET || "wanderlust-airbnb-clone-secret-key";
 const SESSION_COOKIE = "wl_session";
@@ -100,14 +106,16 @@ async function attachLocals(req, res, next) {
   const sessionData = verifyPayload(cookies[SESSION_COOKIE]);
   if (sessionData && sessionData.userId) {
     try {
-      const user = await User.findById(sessionData.userId).select("username email wishlist");
+      const user = isMemoryMode()
+        ? memoryStore.getState().users.find((u) => u._id === sessionData.userId)
+        : await User.findById(sessionData.userId).select("username email wishlist");
       if (user) {
         req.user = user;
         res.locals.currUser = user;
         res.locals.wishlistIds = (user.wishlist || []).map((id) => String(id));
       }
     } catch {
-      // Proceed without user if DB lookup fails
+      // Proceed without user if lookup fails
     }
   }
 
@@ -124,6 +132,7 @@ function isLoggedIn(req, res, next) {
 }
 
 module.exports = {
+  isMemoryMode,
   setSessionCookie,
   clearSessionCookie,
   setFlash,

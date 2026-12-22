@@ -7,7 +7,8 @@ const ExpressError = require("../utils/ExpressError.js");
 const Listing = require("../models/listing.js");
 const Booking = require("../models/booking.js");
 const { CATEGORIES, AMENITIES, inferCategory } = require("../utils/constants.js");
-const { setFlash } = require("../utils/auth.js");
+const { setFlash, isMemoryMode } = require("../utils/auth.js");
+const memoryStore = require("../utils/memoryStore.js");
 
 function escapeRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -85,7 +86,34 @@ router.get(
       ];
     }
 
-    let listings = await Listing.find(query).populate("reviews", "rating").lean();
+    let listings = [];
+    if (isMemoryMode()) {
+      const memState = memoryStore.getState();
+      const regex = trimmedQ ? new RegExp(escapeRegex(trimmedQ), "i") : null;
+      const minP = minPrice !== "" && !Number.isNaN(Number(minPrice)) ? Number(minPrice) : null;
+      const maxP = maxPrice !== "" && !Number.isNaN(Number(maxPrice)) ? Number(maxPrice) : null;
+      const minG = guests !== "" && !Number.isNaN(Number(guests)) && Number(guests) > 1 ? Number(guests) : null;
+
+      listings = memState.listings
+        .map((item) => memoryStore.populateListing(item))
+        .filter((item) => {
+          if (regex) {
+            const match =
+              regex.test(item.title || "") ||
+              regex.test(item.location || "") ||
+              regex.test(item.country || "") ||
+              regex.test(item.description || "") ||
+              regex.test(item.category || "");
+            if (!match) return false;
+          }
+          if (minP !== null && Number(item.price || 0) < minP) return false;
+          if (maxP !== null && Number(item.price || 0) > maxP) return false;
+          if (minG !== null && Number(item.maxGuests || 2) < minG) return false;
+          return true;
+        });
+    } else {
+      listings = await Listing.find(query).populate("reviews", "rating").lean();
+    }
 
     // Ensure every listing has a category & computed rating metadata
     listings = listings.map((item) => {
@@ -136,7 +164,12 @@ router.get(
     if (!rawIds.length) {
       return res.json({ listings: [] });
     }
-    const listings = await Listing.find({ _id: { $in: rawIds } }).populate("reviews", "rating").lean();
+    const listings = isMemoryMode()
+      ? memoryStore
+          .getState()
+          .listings.filter((l) => rawIds.includes(String(l._id)))
+          .map((l) => memoryStore.populateListing(l))
+      : await Listing.find({ _id: { $in: rawIds } }).populate("reviews", "rating").lean();
     res.json({ listings });
   })
 );
@@ -155,6 +188,36 @@ router.post(
     if (!payload.hostName && req.user) {
       payload.hostName = req.user.username;
     }
+    if (isMemoryMode()) {
+      const defaultImg =
+        "https://images.unsplash.com/photo-1625505826533-5c80aca7d157?auto=format&fit=crop&w=1200&q=80";
+      const created = {
+        _id: memoryStore.newRandomId(),
+        title: payload.title,
+        description: payload.description,
+        image: {
+          filename: "listingimage",
+          url: payload.image?.url || defaultImg,
+        },
+        price: Number(payload.price || 0),
+        location: payload.location,
+        country: payload.country,
+        category: payload.category || inferCategory(payload),
+        maxGuests: Number(payload.maxGuests || 2),
+        bedrooms: Number(payload.bedrooms ?? 1),
+        beds: Number(payload.beds || 1),
+        bathrooms: Number(payload.bathrooms || 1),
+        amenities: payload.amenities?.length ? payload.amenities : ["Fast Wifi", "Kitchen", "Self check-in"],
+        hostName: payload.hostName || "Wanderlust Host",
+        owner: req.user ? req.user._id : null,
+        reviews: [],
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+      memoryStore.getState().listings.unshift(created);
+      setFlash(res, "success", "Your listing is now live on Wanderlust!");
+      return res.redirect(`/listings/${created._id}`);
+    }
     const newListing = new Listing(payload);
     if (req.user) {
       newListing.owner = req.user._id;
@@ -170,12 +233,33 @@ router.get(
   "/:id",
   wrapAsync(async (req, res) => {
     const { id } = req.params;
-    const listing = await Listing.findById(id)
-      .populate({ path: "reviews", options: { sort: { createdAt: -1 } } })
-      .populate("owner", "username");
+    let listing = null;
+    let upcomingBookings = [];
+    if (isMemoryMode()) {
+      const raw = memoryStore.getState().listings.find((l) => l._id === id);
+      if (!raw) throw new ExpressError(404, "Listing not found");
+      listing = memoryStore.populateListing(raw);
+      const now = new Date();
+      upcomingBookings = memoryStore
+        .getState()
+        .bookings.filter((b) => String(b.listing) === id && b.status === "Confirmed" && new Date(b.checkOut) >= now)
+        .map((b) => ({ checkIn: b.checkIn, checkOut: b.checkOut }));
+    } else {
+      listing = await Listing.findById(id)
+        .populate({ path: "reviews", options: { sort: { createdAt: -1 } } })
+        .populate("owner", "username");
 
-    if (!listing) {
-      throw new ExpressError(404, "Listing not found");
+      if (!listing) {
+        throw new ExpressError(404, "Listing not found");
+      }
+
+      upcomingBookings = await Booking.find({
+        listing: listing._id,
+        status: "Confirmed",
+        checkOut: { $gte: new Date() },
+      })
+        .select("checkIn checkOut")
+        .lean();
     }
 
     const reviews = listing.reviews || [];
@@ -183,14 +267,6 @@ router.get(
     const avgRating = reviewCount
       ? Number((reviews.reduce((sum, r) => sum + (r.rating || 0), 0) / reviewCount).toFixed(2))
       : null;
-
-    const upcomingBookings = await Booking.find({
-      listing: listing._id,
-      status: "Confirmed",
-      checkOut: { $gte: new Date() },
-    })
-      .select("checkIn checkOut")
-      .lean();
 
     res.render("listings/show.ejs", {
       listing,
@@ -207,7 +283,9 @@ router.get(
   "/:id/edit",
   wrapAsync(async (req, res) => {
     const { id } = req.params;
-    const listing = await Listing.findById(id);
+    const listing = isMemoryMode()
+      ? memoryStore.getState().listings.find((l) => l._id === id)
+      : await Listing.findById(id);
     if (!listing) {
       throw new ExpressError(404, "Listing not found");
     }
@@ -226,6 +304,30 @@ router.put(
   validateListing,
   wrapAsync(async (req, res) => {
     const { id } = req.params;
+    if (isMemoryMode()) {
+      const idx = memoryStore.getState().listings.findIndex((l) => l._id === id);
+      if (idx === -1) throw new ExpressError(404, "Listing not found");
+      const existing = memoryStore.getState().listings[idx];
+      if (!checkOwner(existing, req, res)) return;
+      const payload = normalizeListingPayload(req.body.listing);
+      memoryStore.getState().listings[idx] = {
+        ...existing,
+        ...payload,
+        price: Number(payload.price ?? existing.price),
+        maxGuests: Number(payload.maxGuests ?? existing.maxGuests),
+        bedrooms: Number(payload.bedrooms ?? existing.bedrooms),
+        beds: Number(payload.beds ?? existing.beds),
+        bathrooms: Number(payload.bathrooms ?? existing.bathrooms),
+        image: {
+          filename: existing.image?.filename || "listingimage",
+          url: payload.image?.url || existing.image?.url,
+        },
+        updatedAt: new Date(),
+      };
+      setFlash(res, "success", "Listing updated successfully!");
+      return res.redirect(`/listings/${id}`);
+    }
+
     const existing = await Listing.findById(id);
     if (!existing) {
       throw new ExpressError(404, "Listing not found");
@@ -244,6 +346,16 @@ router.delete(
   "/:id",
   wrapAsync(async (req, res) => {
     const { id } = req.params;
+    if (isMemoryMode()) {
+      const mem = memoryStore.getState();
+      const idx = mem.listings.findIndex((l) => l._id === id);
+      if (idx === -1) throw new ExpressError(404, "Listing not found");
+      if (!checkOwner(mem.listings[idx], req, res)) return;
+      mem.listings.splice(idx, 1);
+      mem.bookings = mem.bookings.filter((b) => String(b.listing) !== id);
+      setFlash(res, "success", "Listing deleted.");
+      return res.redirect("/listings");
+    }
     const existing = await Listing.findById(id);
     if (!existing) {
       throw new ExpressError(404, "Listing not found");
@@ -264,6 +376,19 @@ router.post(
     const { id } = req.params;
     if (!req.user) {
       return res.status(200).json({ guest: true, id });
+    }
+    if (isMemoryMode()) {
+      const listing = memoryStore.getState().listings.find((l) => l._id === id);
+      if (!listing) return res.status(404).json({ error: "Listing not found" });
+      const idx = req.user.wishlist.findIndex((item) => String(item) === id);
+      let wishlisted = false;
+      if (idx === -1) {
+        req.user.wishlist.push(id);
+        wishlisted = true;
+      } else {
+        req.user.wishlist.splice(idx, 1);
+      }
+      return res.json({ wishlisted, count: req.user.wishlist.length });
     }
     const listing = await Listing.findById(id).select("_id");
     if (!listing) {

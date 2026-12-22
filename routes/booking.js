@@ -6,7 +6,8 @@ const ExpressError = require("../utils/ExpressError.js");
 const { bookingSchema } = require("../schema.js");
 const Listing = require("../models/listing.js");
 const Booking = require("../models/booking.js");
-const { setFlash } = require("../utils/auth.js");
+const { setFlash, isMemoryMode } = require("../utils/auth.js");
+const memoryStore = require("../utils/memoryStore.js");
 
 const GUEST_BOOKINGS_COOKIE = "wl_guest_bookings";
 
@@ -36,7 +37,9 @@ router.post(
   validateBooking,
   wrapAsync(async (req, res) => {
     const { id } = req.params;
-    const listing = await Listing.findById(id);
+    const listing = isMemoryMode()
+      ? memoryStore.getState().listings.find((l) => l._id === id)
+      : await Listing.findById(id);
     if (!listing) {
       throw new ExpressError(404, "Listing not found");
     }
@@ -60,12 +63,20 @@ router.post(
     }
 
     // Prevent overlapping confirmed reservations
-    const conflict = await Booking.findOne({
-      listing: listing._id,
-      status: "Confirmed",
-      checkIn: { $lt: end },
-      checkOut: { $gt: start },
-    });
+    const conflict = isMemoryMode()
+      ? memoryStore.getState().bookings.find(
+          (b) =>
+            String(b.listing) === String(listing._id) &&
+            b.status === "Confirmed" &&
+            new Date(b.checkIn) < end &&
+            new Date(b.checkOut) > start
+        )
+      : await Booking.findOne({
+          listing: listing._id,
+          status: "Confirmed",
+          checkIn: { $lt: end },
+          checkOut: { $gt: start },
+        });
     if (conflict) {
       setFlash(res, "error", "Those dates are already reserved. Please pick different dates.");
       return res.redirect(`/listings/${id}`);
@@ -77,23 +88,44 @@ router.post(
     const taxes = Math.round(base * 0.18);
     const totalPrice = base + serviceFee + taxes;
 
-    const booking = new Booking({
-      listing: listing._id,
-      user: req.user ? req.user._id : undefined,
-      guestName: req.user ? req.user.username : (guestName || "").trim() || "Guest Traveler",
-      guestEmail: req.user ? req.user.email : (guestEmail || "").trim(),
-      checkIn: start,
-      checkOut: end,
-      guests: numGuests,
-      nights,
-      nightlyRate,
-      serviceFee,
-      taxes,
-      totalPrice,
-      status: "Confirmed",
-    });
-
-    await booking.save();
+    let booking;
+    if (isMemoryMode()) {
+      booking = {
+        _id: memoryStore.newRandomId(),
+        listing: listing._id,
+        user: req.user ? req.user._id : undefined,
+        guestName: req.user ? req.user.username : (guestName || "").trim() || "Guest Traveler",
+        guestEmail: req.user ? req.user.email : (guestEmail || "").trim(),
+        checkIn: start,
+        checkOut: end,
+        guests: numGuests,
+        nights,
+        nightlyRate,
+        serviceFee,
+        taxes,
+        totalPrice,
+        status: "Confirmed",
+        createdAt: new Date(),
+      };
+      memoryStore.getState().bookings.unshift(booking);
+    } else {
+      booking = new Booking({
+        listing: listing._id,
+        user: req.user ? req.user._id : undefined,
+        guestName: req.user ? req.user.username : (guestName || "").trim() || "Guest Traveler",
+        guestEmail: req.user ? req.user.email : (guestEmail || "").trim(),
+        checkIn: start,
+        checkOut: end,
+        guests: numGuests,
+        nights,
+        nightlyRate,
+        serviceFee,
+        taxes,
+        totalPrice,
+        status: "Confirmed",
+      });
+      await booking.save();
+    }
 
     if (!req.user) {
       const ids = getGuestBookingIds(req);
@@ -115,7 +147,17 @@ router.get(
   "/trips",
   wrapAsync(async (req, res) => {
     let bookings = [];
-    if (req.user) {
+    if (isMemoryMode()) {
+      const mem = memoryStore.getState();
+      const ids = getGuestBookingIds(req);
+      bookings = mem.bookings
+        .filter((b) => (req.user ? String(b.user) === String(req.user._id) : ids.includes(String(b._id))))
+        .map((b) => ({
+          ...b,
+          listing: mem.listings.find((l) => l._id === String(b.listing)) || null,
+        }))
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    } else if (req.user) {
       bookings = await Booking.find({ user: req.user._id })
         .populate("listing")
         .sort({ createdAt: -1 });
@@ -136,7 +178,9 @@ router.patch(
   "/trips/:bookingId/cancel",
   wrapAsync(async (req, res) => {
     const { bookingId } = req.params;
-    const booking = await Booking.findById(bookingId);
+    const booking = isMemoryMode()
+      ? memoryStore.getState().bookings.find((b) => b._id === bookingId)
+      : await Booking.findById(bookingId);
     if (!booking) {
       throw new ExpressError(404, "Reservation not found");
     }
@@ -151,7 +195,9 @@ router.patch(
     }
 
     booking.status = "Cancelled";
-    await booking.save();
+    if (!isMemoryMode()) {
+      await booking.save();
+    }
     setFlash(res, "success", "Reservation cancelled.");
     res.redirect("/trips");
   })
