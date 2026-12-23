@@ -5,21 +5,34 @@ const wrapAsync = require("../utils/wrapAsync.js");
 const ExpressError = require("../utils/ExpressError.js");
 const Listing = require("../models/listing.js");
 const TravelPlan = require("../models/travelPlan.js");
-const { setFlash, isMemoryMode } = require("../utils/auth.js");
+const { setFlash, isMemoryMode, isLoggedIn, requireAuthApi } = require("../utils/auth.js");
 const memoryStore = require("../utils/memoryStore.js");
 const { toDateStr, getTodayStr, enumerateNights } = require("../utils/dates.js");
 const { isRangeAvailable } = require("../utils/availability.js");
-const { geocodeLocation, resolveCoordinates, fetchNearbyPlaces } = require("../utils/places.js");
-
-function ownerFilter(req) {
-  return req.user ? { user: req.user._id } : { guestKey: req.guestKey };
-}
+const {
+  geocodeLocation,
+  resolveCoordinates,
+  fetchNearbyPlaces,
+  fetchWeatherForecast,
+} = require("../utils/places.js");
+const {
+  INTEREST_OPTIONS,
+  generatePersonalizedItinerary,
+  filterPlacesByPreferences,
+  rankPlacesByMatch,
+  normalizePreferences,
+} = require("../utils/itinerary.js");
+const {
+  hasGroqKey,
+  getGroqModel,
+  enhanceItinerarySummaryWithGroq,
+  runTravelChat,
+} = require("../utils/groq.js");
+const { applyItineraryAction } = require("./chat.js");
 
 function ownsPlan(plan, req) {
-  if (!plan) return false;
-  if (req.user && plan.user && String(plan.user) === String(req.user._id)) return true;
-  if (req.guestKey && plan.guestKey && plan.guestKey === req.guestKey) return true;
-  return false;
+  if (!plan || !req.user) return false;
+  return Boolean(plan.user && String(plan.user) === String(req.user._id));
 }
 
 function escapeRegex(str) {
@@ -43,7 +56,6 @@ async function findAvailableListingsForTrip({ destination, checkIn, checkOut, gu
         $and: [{ $or: [{ maxGuests: { $gte: guests } }, { maxGuests: { $exists: false } }] }],
       }).lean();
 
-  // Filter strictly against real date-wise availability
   const available = [];
   for (const item of candidates) {
     const ok = await isRangeAvailable(item._id, checkIn, checkOut);
@@ -62,254 +74,20 @@ async function findAvailableListingsForTrip({ destination, checkIn, checkOut, gu
   return available.slice(0, 6);
 }
 
-function buildGroundedDays({ destination, nights, pace, vibes, stays, places }) {
-  const attractions = places.filter((p) => p.category === "Attractions");
-  const dining = places.filter((p) => p.category === "Food & Dining");
-  const transit = places.filter((p) => p.category === "Transit");
-
-  const leadStay = stays[0];
-  const dayCount = Math.min(7, Math.max(1, nights.length));
-  const perDayCount = pace === "Packed" ? 4 : pace === "Relaxed" ? 2 : 3;
-
-  const days = [];
-  let attrIdx = 0;
-  let foodIdx = 0;
-
-  for (let d = 0; d < dayCount; d++) {
-    const items = [];
-    const dateStr = nights[d] || "";
-
-    if (d === 0) {
-      if (transit[0]) {
-        items.push({
-          time: "11:30",
-          duration: "1 hour",
-          title: `Arrive near ${transit[0].name}`,
-          category: "Transit",
-          location: destination,
-          notes: `${transit[0].distanceLabel} from stay area (${transit[0].kind}).`,
-          status: "Suggested",
-        });
-      }
-      items.push({
-        time: "14:00",
-        duration: "1 hour",
-        title: leadStay ? `Check in at ${leadStay.title}` : `Check in at your ${destination} stay`,
-        category: "Stay",
-        location: leadStay ? `${leadStay.location}, ${leadStay.country}` : destination,
-        notes: leadStay
-          ? `Available for your dates at ₹${Number(leadStay.price || 0).toLocaleString("en-IN")}/night.`
-          : "Settle in and review local check-in notes.",
-        status: "Suggested",
-      });
-    }
-
-    while (items.length < perDayCount) {
-      if (attrIdx < attractions.length) {
-        const p = attractions[attrIdx++];
-        items.push({
-          time: items.length === 0 ? "09:30" : items.length === 1 ? "14:30" : "17:00",
-          duration: "2 hours",
-          title: p.name,
-          category: p.category,
-          location: p.address || destination,
-          notes: `${p.kind} · ${p.distanceLabel} away (OpenStreetMap).`,
-          status: "Suggested",
-        });
-      } else if (foodIdx < dining.length) {
-        const f = dining[foodIdx++];
-        items.push({
-          time: items.length === 1 ? "13:00" : "19:30",
-          duration: "1.5 hours",
-          title: f.name,
-          category: f.category,
-          location: f.address || destination,
-          notes: `${f.kind} · ${f.distanceLabel} away (OpenStreetMap).`,
-          status: "Suggested",
-        });
-      } else {
-        items.push({
-          time: items.length === 0 ? "10:00" : "16:30",
-          duration: "2 hours",
-          title: `Explore ${destination} local neighborhoods (${vibes[0] || "Discovery"})`,
-          category: "Exploration",
-          location: destination,
-          notes: "Flexible time slot based on your trip pace.",
-          status: "Suggested",
-        });
-      }
-    }
-
-    if (foodIdx < dining.length && items.every((i) => i.category !== "Food & Dining")) {
-      const f = dining[foodIdx++];
-      items.push({
-        time: "19:30",
-        duration: "1.5 hours",
-        title: f.name,
-        category: f.category,
-        location: f.address || destination,
-        notes: `${f.kind} · ${f.distanceLabel} away (OpenStreetMap).`,
-        status: "Suggested",
-      });
-    }
-
-    days.push({
-      day: d + 1,
-      date: dateStr,
-      theme: d === 0 ? "Arrival & Check-in" : d === dayCount - 1 ? "Final Highlights" : `${vibes[d % Math.max(1, vibes.length)] || "Explore"} Day`,
-      items,
-    });
-  }
-
-  return days;
-}
-
-async function maybeEnhanceWithAi({ destination, nights, guests, budget, vibes, pace, stays, places }) {
-  const geminiKey = process.env.GEMINI_API_KEY;
-  const openaiKey = process.env.OPENAI_API_KEY;
-  if (!geminiKey && !openaiKey) return null;
-
-  const groundedContext = {
-    destination,
-    dates: nights,
-    guests,
-    budgetInr: budget,
-    vibes,
-    pace,
-    availableStays: stays.map((s) => ({
-      title: s.title,
-      location: `${s.location}, ${s.country}`,
-      pricePerNightInr: s.price,
-    })),
-    realNearbyPlaces: places.slice(0, 15).map((p) => ({
-      name: p.name,
-      category: p.category,
-      distance: p.distanceLabel,
-    })),
-  };
-
-  const prompt = `You are Wanderlust AI Travel Companion. Create a realistic ${nights.length}-day itinerary using ONLY the real places and stays provided in context (do not invent venue names). Return valid JSON with keys: "summary" (string), "days" (array of { "day": number, "date": string, "theme": string, "items": [{ "time": string, "duration": string, "title": string, "category": string, "location": string, "notes": string, "status": "Suggested" }] }). Context: ${JSON.stringify(groundedContext)}`;
-
-  try {
-    if (geminiKey) {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { responseMimeType: "application/json" },
-          }),
-        }
-      );
-      if (res.ok) {
-        const data = await res.json();
-        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (text) {
-          const parsed = JSON.parse(text);
-          if (Array.isArray(parsed.days) && parsed.days.length) {
-            return { source: "ai-gemini", summary: parsed.summary || "", days: parsed.days };
-          }
-        }
-      }
-    }
-
-    if (openaiKey) {
-      const res = await fetch("https://api.openai.com/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${openaiKey}`,
-        },
-        body: JSON.stringify({
-          model: "gpt-4o-mini",
-          response_format: { type: "json_object" },
-          messages: [{ role: "user", content: prompt }],
-        }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const text = data?.choices?.[0]?.message?.content;
-        if (text) {
-          const parsed = JSON.parse(text);
-          if (Array.isArray(parsed.days) && parsed.days.length) {
-            return { source: "ai-openai", summary: parsed.summary || "", days: parsed.days };
-          }
-        }
-      }
-    }
-  } catch {
-    // Fall back cleanly to grounded deterministic planner
-  }
-  return null;
-}
-
-async function generateCompanionReply({ plan, message, stays }) {
-  const geminiKey = process.env.GEMINI_API_KEY;
-  const openaiKey = process.env.OPENAI_API_KEY;
-
-  if (geminiKey || openaiKey) {
-    const prompt = `You are the Wanderlust AI Travel Companion helping plan a trip to ${plan.destination} (${plan.checkIn} to ${plan.checkOut}, ${plan.guests} guests, ₹${plan.budget} budget). Available matching stays: ${JSON.stringify(stays.map((s) => ({ title: s.title, price: s.price, location: s.location })))}. Current itinerary days: ${JSON.stringify(plan.days)}. Answer the user's question concisely and accurately without inventing unavailable stays or unverified prices. User question: ${message}`;
-    try {
-      if (geminiKey) {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
-          }
-        );
-        if (res.ok) {
-          const data = await res.json();
-          const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-          if (text) return text.trim();
-        }
-      }
-      if (openaiKey) {
-        const res = await fetch("https://api.openai.com/v1/chat/completions", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${openaiKey}`,
-          },
-          body: JSON.stringify({
-            model: "gpt-4o-mini",
-            messages: [{ role: "user", content: prompt }],
-          }),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          const text = data?.choices?.[0]?.message?.content;
-          if (text) return text.trim();
-        }
-      }
-    } catch {
-      // Fallback below
-    }
-  }
-
-  // Grounded response from real DB stays and itinerary
-  const q = message.toLowerCase();
-  if (/stay|hotel|villa|room|price|cost|budget/.test(q)) {
-    if (stays.length) {
-      const top = stays[0];
-      return `For ${plan.checkIn} to ${plan.checkOut}, ${stays.length} available stay(s) match ${plan.destination}. Top pick: "${top.title}" in ${top.location} at ₹${Number(top.price || 0).toLocaleString("en-IN")}/night (available on all selected nights).`;
-    }
-    return `Your target budget is ₹${Number(plan.budget || 0).toLocaleString("en-IN")} across ${(plan.days || []).length} day(s). Click "Open in Budget" to itemize accommodation, 18% GST, food, and transport.`;
-  }
-  const allItems = (plan.days || []).flatMap((d) => d.items || []);
-  const food = allItems.find((i) => i.category === "Food & Dining");
-  const attr = allItems.find((i) => i.category === "Attractions");
-  if (/food|eat|restaurant|cafe|dinner/.test(q) && food) {
-    return `From grounded OpenStreetMap data nearby, you can check out ${food.title} (${food.notes}).`;
-  }
-  if (attr) {
-    return `For ${plan.destination}, your itinerary includes ${attr.title} (${attr.notes}). You can add or remove stops anytime using "+ Add activity".`;
-  }
-  return `Your ${plan.destination} plan covers ${(plan.days || []).length} day(s) with a ${plan.pace} pace. Ask about available stays, nearby dining, or budget breakdown!`;
-}
+// Protected API endpoint: list user's saved travel plans
+router.get(
+  "/api/planner/plans",
+  requireAuthApi,
+  wrapAsync(async (req, res) => {
+    const plans = isMemoryMode()
+      ? memoryStore
+          .getState()
+          .travelPlans.filter((p) => ownsPlan(p, req))
+          .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+      : await TravelPlan.find({ user: req.user._id }).sort({ createdAt: -1 }).lean();
+    res.json({ plans });
+  })
+);
 
 // Planner Workspace
 router.get(
@@ -323,16 +101,18 @@ router.get(
     dOut.setDate(today.getDate() + 5);
 
     let plans = [];
-    if (isMemoryMode()) {
-      plans = memoryStore
-        .getState()
-        .travelPlans.filter((p) => ownsPlan(p, req))
-        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-    } else {
-      plans = await TravelPlan.find(ownerFilter(req)).sort({ createdAt: -1 }).lean();
+    if (req.user) {
+      if (isMemoryMode()) {
+        plans = memoryStore
+          .getState()
+          .travelPlans.filter((p) => ownsPlan(p, req))
+          .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      } else {
+        plans = await TravelPlan.find({ user: req.user._id }).sort({ createdAt: -1 }).lean();
+      }
     }
 
-    let activePlan = planId ? plans.find((p) => String(p._id) === String(planId)) : plans[0] || null;
+    const activePlan = planId ? plans.find((p) => String(p._id) === String(planId)) : plans[0] || null;
     let recommendedStays = [];
     if (activePlan) {
       recommendedStays = await findAvailableListingsForTrip({
@@ -349,23 +129,35 @@ router.get(
       plans,
       activePlan,
       recommendedStays,
+      interestOptions: INTEREST_OPTIONS,
       defaults: {
         checkIn: toDateStr(dIn),
         checkOut: toDateStr(dOut),
       },
-      hasAiKey: Boolean(process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY),
+      hasAiKey: hasGroqKey(),
+      aiModel: hasGroqKey() ? getGroqModel() : "OSM + Ranking Pipeline",
     });
   })
 );
 
-// Generate New Grounded / AI Travel Plan
+// Generate & Save Personalized Itinerary (authenticated users only)
 router.post(
   "/planner/generate",
+  isLoggedIn,
   wrapAsync(async (req, res) => {
-    const { destination, checkIn, checkOut, guests = 2, budget = 25000, pace = "Moderate" } = req.body;
-    let vibes = req.body.vibes;
-    if (typeof vibes === "string") vibes = [vibes];
-    if (!Array.isArray(vibes) || !vibes.length) vibes = ["Cultural Immersion", "Food & Drink"];
+    const {
+      destination,
+      checkIn,
+      checkOut,
+      guests = 2,
+      budget = 25000,
+      pace = "Moderate",
+      maxDistanceKm = 8,
+      preferredActivities = "",
+    } = req.body;
+
+    let rawVibes = req.body.interests || req.body.vibes;
+    if (typeof rawVibes === "string") rawVibes = [rawVibes];
 
     const dest = (destination || "").trim();
     const today = getTodayStr();
@@ -377,6 +169,7 @@ router.post(
 
     const numGuests = Math.max(1, Number(guests || 2));
     const numBudget = Math.max(0, Number(budget || 25000));
+    const distKm = Math.max(1, Math.min(25, Number(maxDistanceKm || 8)));
 
     const stays = await findAvailableListingsForTrip({
       destination: dest,
@@ -389,33 +182,46 @@ router.post(
 
     let center = stays[0] ? await resolveCoordinates(stays[0]) : null;
     if (!center) center = await geocodeLocation(dest);
-    const nearbyResult = center ? await fetchNearbyPlaces(center.lat, center.lng, 4500) : { places: [] };
-    const places = nearbyResult.places || [];
 
-    const aiPlan = await maybeEnhanceWithAi({
+    const personalized = await generatePersonalizedItinerary({
       destination: dest,
       nights,
       guests: numGuests,
       budget: numBudget,
-      vibes,
       pace,
+      interests: rawVibes,
+      maxDistanceKm: distKm,
+      preferredActivities,
       stays,
-      places,
+      center,
     });
 
-    const days = aiPlan
-      ? aiPlan.days
-      : buildGroundedDays({ destination: dest, nights, pace, vibes, stays, places });
+    const groqPolish = await enhanceItinerarySummaryWithGroq({
+      destination: dest,
+      days: personalized.days,
+      stays,
+      weather: personalized.weather,
+      prefs: personalized.prefs,
+    });
 
-    const source = aiPlan ? aiPlan.source : "grounded-planner";
+    if (groqPolish && groqPolish.dayThemes.length) {
+      personalized.days.forEach((d, idx) => {
+        if (groqPolish.dayThemes[idx]) {
+          d.theme = groqPolish.dayThemes[idx];
+        }
+      });
+    }
+
+    const source = groqPolish ? groqPolish.source : "personalized-osm-pipeline";
+    const { pipelineStats, prefs } = personalized;
     const summary =
-      (aiPlan && aiPlan.summary) ||
-      `Planned ${nights.length} night(s) in ${dest} with ${stays.length} available stay match(es) and ${places.length} grounded local place(s).`;
+      (groqPolish && groqPolish.summary) ||
+      `Personalized ${nights.length}-night itinerary for ${dest} focused on ${prefs.interestLabels.join(", ")}: filtered ${pipelineStats.fetchedCount} OSM/Wikipedia places down to ${pipelineStats.filteredCount} matching stops within ${pipelineStats.maxDistanceKm} km and optimized into a ${pipelineStats.totalRouteKm} km route.`;
 
     const initialMessages = [
       {
         role: "user",
-        text: `Plan a ${nights.length}-night ${pace.toLowerCase()} trip to ${dest} for ${numGuests} guest(s) with a ₹${numBudget.toLocaleString("en-IN")} budget.`,
+        text: `Plan a ${nights.length}-night ${prefs.pace.toLowerCase()} trip to ${dest} focused on ${prefs.interestLabels.join(", ")} (within ${distKm} km, budget ₹${numBudget.toLocaleString("en-IN")}).`,
         createdAt: new Date(),
       },
       {
@@ -426,17 +232,20 @@ router.post(
     ];
 
     const payload = {
-      ...(req.user ? { user: req.user._id } : { guestKey: req.guestKey }),
+      user: req.user._id,
       destination: dest,
       checkIn: toDateStr(checkIn),
       checkOut: toDateStr(checkOut),
       guests: numGuests,
       budget: numBudget,
-      vibes,
-      pace,
+      vibes: prefs.interestLabels,
+      maxDistanceKm: distKm,
+      preferredActivities: prefs.preferredActivities,
+      pace: prefs.pace,
       source,
       summary,
-      days,
+      pipelineStats,
+      days: personalized.days,
       recommendedListingIds: stays.map((s) => s._id),
       messages: initialMessages,
     };
@@ -451,14 +260,15 @@ router.post(
       planId = created._id;
     }
 
-    setFlash(res, "success", `Itinerary generated for ${dest}!`);
+    setFlash(res, "success", `Personalized itinerary saved for ${dest}!`);
     res.redirect(`/planner?planId=${planId}`);
   })
 );
 
-// Companion Chat Follow-up
+// Companion Chat Follow-up (Groq + Live Travel APIs + Itinerary Edit, authenticated owner only)
 router.post(
   "/planner/:id/chat",
+  isLoggedIn,
   wrapAsync(async (req, res) => {
     const { id } = req.params;
     const message = (req.body.message || "").trim();
@@ -480,18 +290,75 @@ router.post(
       nightsCount: Math.max(1, (plan.days || []).length),
     });
 
-    const reply = await generateCompanionReply({ plan, message, stays });
+    const center = stays[0] ? await resolveCoordinates(stays[0]) : await geocodeLocation(plan.destination);
+    let places = [];
+    let weather = null;
+    if (center) {
+      const prefs = normalizePreferences({
+        destination: plan.destination,
+        interests: plan.vibes || [],
+        budget: plan.budget,
+        nightsCount: Math.max(1, (plan.days || []).length),
+        maxDistanceKm: plan.maxDistanceKm || 8,
+      });
+      const [nearbyRes, forecast] = await Promise.all([
+        fetchNearbyPlaces(center.lat, center.lng, prefs.maxDistanceMeters),
+        fetchWeatherForecast(center.lat, center.lng),
+      ]);
+      weather = forecast;
+      const filtered = filterPlacesByPreferences(nearbyRes.places || [], prefs);
+      places = rankPlacesByMatch(filtered.length ? filtered : (nearbyRes.places || []).slice(0, 10), prefs);
+    }
+
+    const nights = Math.max(1, (plan.days || []).length);
+    const avgNightly = stays[0] ? Number(stays[0].price || 0) : 4500;
+    const baseStay = avgNightly * nights;
+    const stayTotal = baseStay + Math.round(baseStay * 0.12) + Math.round(baseStay * 0.18);
+    const expensesEstimate = {
+      nights,
+      guests: plan.guests || 2,
+      avgNightly,
+      stayTotal,
+      foodEstimate: nights * (plan.guests || 2) * 900,
+      transportEstimate: nights * 750,
+      activitiesEstimate: nights * (plan.guests || 2) * 650,
+      estimatedTotal: stayTotal + nights * (plan.guests || 2) * 1550 + nights * 750,
+    };
+
+    const result = await runTravelChat({
+      message,
+      history: (plan.messages || []).slice(-6),
+      context: {
+        authenticated: true,
+        destination: plan.destination,
+        interests: plan.vibes || [],
+        stays,
+        places,
+        weather,
+        expensesEstimate,
+        activePlan: plan,
+      },
+    });
+
+    if (result.itineraryAction) {
+      const changed = applyItineraryAction(plan, result.itineraryAction);
+      if (changed) {
+        setFlash(res, "success", changed);
+      }
+    }
+
     plan.messages.push({ role: "user", text: message, createdAt: new Date() });
-    plan.messages.push({ role: "assistant", text: reply, createdAt: new Date() });
+    plan.messages.push({ role: "assistant", text: result.reply, createdAt: new Date() });
 
     if (!isMemoryMode()) await plan.save();
     res.redirect(`/planner?planId=${id}`);
   })
 );
 
-// Add custom activity item to a day
+// Add custom activity item to a day (authenticated owner only)
 router.post(
   "/planner/:id/items",
+  isLoggedIn,
   wrapAsync(async (req, res) => {
     const { id } = req.params;
     const { dayIndex = 0, time = "15:00", title, category = "Activity", notes = "" } = req.body;
@@ -514,6 +381,7 @@ router.post(
         location: plan.destination,
         notes: notes.trim() || "Added by traveler",
         status: "Suggested",
+        matchScore: 100,
       });
       if (!isMemoryMode()) await plan.save();
       setFlash(res, "success", `Added "${title.trim()}" to Day ${idx + 1}.`);
@@ -522,9 +390,10 @@ router.post(
   })
 );
 
-// Delete itinerary item
+// Delete itinerary item (authenticated owner only)
 router.delete(
   "/planner/:id/items/:dayIdx/:itemIdx",
+  isLoggedIn,
   wrapAsync(async (req, res) => {
     const { id, dayIdx, itemIdx } = req.params;
     const plan = isMemoryMode()

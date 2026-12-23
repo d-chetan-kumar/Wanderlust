@@ -39,12 +39,61 @@
     <%- include("../includes/footer.ejs") %>
 
     <!-- Toast Container for Wishlist / Share feedback -->
-    <div class="toast-container position-fixed bottom-0 end-0 p-3" style="z-index: 1080;">
+    <div class="toast-container position-fixed end-0 p-3" style="bottom: 72px; z-index: 1080;">
       <div id="wlToast" class="toast align-items-center text-bg-dark border-0 rounded-3" role="alert" aria-live="assertive" aria-atomic="true">
         <div class="d-flex">
           <div class="toast-body fw-medium" id="wlToastBody">Saved to wishlist</div>
           <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button>
         </div>
+      </div>
+    </div>
+
+    <!-- Floating Groq AI Travel Concierge Widget -->
+    <div class="wl-chatbot-root" id="wlChatbotRoot">
+      <button type="button" class="wl-chatbot-fab" id="wlChatbotFab" aria-label="Open AI Travel Concierge">
+        <i class="fa-solid fa-wand-magic-sparkles"></i>
+        <span>AI Concierge</span>
+      </button>
+
+      <div class="wl-chatbot-drawer d-none" id="wlChatbotDrawer" role="dialog" aria-label="Wanderlust AI Travel Concierge">
+        <div class="wl-chatbot-header">
+          <div>
+            <div class="fw-bold small d-flex align-items-center gap-2">
+              <i class="fa-solid fa-compass text-danger"></i>
+              <span>Wanderlust AI Concierge</span>
+            </div>
+            <div class="text-white-50" style="font-size:0.7rem;" id="wlChatbotProvider">Live Stays &middot; OSM Places &middot; Weather</div>
+          </div>
+          <button type="button" class="btn btn-sm btn-link text-white p-0" id="wlChatbotClose" aria-label="Close chat">
+            <i class="fa-solid fa-xmark fs-5"></i>
+          </button>
+        </div>
+
+        <div class="wl-chatbot-messages" id="wlChatbotMessages">
+          <div class="wl-chat-msg bot">
+            Hi! Ask me about destinations, available stays, attractions by your interests, weather, estimated travel costs, or editing a saved itinerary.
+          </div>
+        </div>
+
+        <div class="wl-chatbot-chips" id="wlChatbotChips">
+          <button type="button" class="wl-chat-chip" data-chat-prompt="Best beaches and stays in Malibu">Malibu beaches &amp; stays</button>
+          <button type="button" class="wl-chat-chip" data-chat-prompt="Estimate a 3-night trip cost in Florence">Florence trip cost</button>
+          <button type="button" class="wl-chat-chip" data-chat-prompt="Historical monuments and weather in Tokyo">Tokyo sights &amp; weather</button>
+        </div>
+
+        <form class="wl-chatbot-form" id="wlChatbotForm" data-no-soft-nav="1">
+          <input
+            type="text"
+            class="form-control form-control-sm rounded-3"
+            id="wlChatbotInput"
+            placeholder="Ask about places, stays, budget, weather..."
+            autocomplete="off"
+            required
+          />
+          <button type="submit" class="btn wl-btn-primary btn-sm rounded-3 px-3" id="wlChatbotSend" aria-label="Send message">
+            <i class="fa-solid fa-paper-plane"></i>
+          </button>
+        </form>
       </div>
     </div>
 

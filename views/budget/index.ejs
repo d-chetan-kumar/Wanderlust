@@ -29,20 +29,29 @@
       <h4 class="fw-bold mb-2">Start planning your trip budget</h4>
       <p class="text-muted mb-4">Create a custom budget or open one directly from any confirmed reservation in Trips.</p>
       <div class="d-flex justify-content-center gap-2 flex-wrap">
-        <button type="button" class="btn wl-btn-primary px-4 py-2 fw-semibold" data-bs-toggle="modal" data-bs-target="#newBudgetModal">
-          Create Trip Budget
-        </button>
-        <form action="/budget" method="POST" class="m-0">
-          <input type="hidden" name="title" value="Malibu Beach Getaway" />
-          <input type="hidden" name="destination" value="Malibu, United States" />
-          <input type="hidden" name="totalBudget" value="18000" />
-          <input type="hidden" name="days" value="3" />
-          <input type="hidden" name="accommodationCost" value="4503" />
-          <button type="submit" class="btn btn-outline-dark rounded-3 px-4 py-2 fw-semibold">
-            Try Sample Budget
+        <% if (currUser) { %>
+          <button type="button" class="btn wl-btn-primary px-4 py-2 fw-semibold" data-bs-toggle="modal" data-bs-target="#newBudgetModal">
+            Create Trip Budget
           </button>
-        </form>
-        <a href="/trips" class="btn btn-outline-secondary rounded-3 px-4 py-2 fw-semibold">Go to Trips</a>
+          <form action="/budget" method="POST" class="m-0">
+            <input type="hidden" name="title" value="Malibu Beach Getaway" />
+            <input type="hidden" name="destination" value="Malibu, United States" />
+            <input type="hidden" name="totalBudget" value="18000" />
+            <input type="hidden" name="days" value="3" />
+            <input type="hidden" name="accommodationCost" value="4503" />
+            <button type="submit" class="btn btn-outline-dark rounded-3 px-4 py-2 fw-semibold">
+              Try Sample Budget
+            </button>
+          </form>
+          <a href="/trips" class="btn btn-outline-secondary rounded-3 px-4 py-2 fw-semibold">Go to Trips</a>
+        <% } else { %>
+          <a href="/login?redirect=%2Fbudget" class="btn wl-btn-primary px-4 py-2 fw-semibold text-decoration-none">
+            <i class="fa-regular fa-user me-1"></i> Log in to manage budgets
+          </a>
+          <a href="/signup?redirect=%2Fbudget" class="btn btn-outline-dark rounded-3 px-4 py-2 fw-semibold text-decoration-none">
+            Create account
+          </a>
+        <% } %>
       </div>
     </div>
   <% } else { %>

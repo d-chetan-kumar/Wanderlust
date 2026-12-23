@@ -741,14 +741,33 @@ async function main() {
       }
     }
 
-    // Seed temporary Planner & Budget session for rich populated screenshots
+    // Seed temporary authenticated Planner & Budget session for rich populated screenshots
     try {
       const futureIn = new Date(Date.now() + 3 * 86400000).toISOString().split("T")[0];
       const futureOut = new Date(Date.now() + 6 * 86400000).toISOString().split("T")[0];
 
-      const planRes = await fetch(new URL("/planner/generate", opts.url).toString(), {
+      const benchUser = `bench_${Date.now()}`;
+      const signupRes = await fetch(new URL("/signup", opts.url).toString(), {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          username: benchUser,
+          email: `${benchUser}@example.com`,
+          password: "benchpassword123",
+        }),
+        redirect: "manual",
+      });
+      const authCookie = (signupRes.headers.getSetCookie ? signupRes.headers.getSetCookie() : [])
+        .map((c) => c.split(";")[0])
+        .filter((c) => c.startsWith("wl_session="))
+        .join("; ");
+
+      const planRes = await fetch(new URL("/planner/generate", opts.url).toString(), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          ...(authCookie ? { Cookie: authCookie } : {}),
+        },
         body: new URLSearchParams({
           destination: "Malibu",
           checkIn: futureIn,
@@ -756,17 +775,16 @@ async function main() {
           guests: "2",
           budget: "18000",
           pace: "Moderate",
+          interests: "beaches",
+          maxDistanceKm: "8",
         }),
         redirect: "manual",
       });
-      const guestCookie = (planRes.headers.getSetCookie ? planRes.headers.getSetCookie() : [])
-        .map((c) => c.split(";")[0])
-        .find((c) => c.startsWith("wl_guest_id=")) || "";
       const planLoc = planRes.headers.get("location");
-      if (planLoc && guestCookie) {
+      if (planLoc && authCookie && !planLoc.startsWith("/login")) {
         const planFullUrl = new URL(planLoc, opts.url).toString();
         const planShotPath = path.join(SCREENSHOTS_DIR, SECTION_DOCS["Planner Page"].screenshotFile);
-        await captureSectionClipsCdp(browserPath, planFullUrl, [{ name: "Planner Page", topViewport: true, outPath: planShotPath }], guestCookie);
+        await captureSectionClipsCdp(browserPath, planFullUrl, [{ name: "Planner Page", topViewport: true, outPath: planShotPath }], authCookie);
         const plannerRoute = routes.find((r) => r.name === "Planner Page");
         if (plannerRoute && fs.existsSync(planShotPath)) {
           plannerRoute.screenshotRel = `screenshots/${SECTION_DOCS["Planner Page"].screenshotFile}`;
@@ -778,7 +796,7 @@ async function main() {
         method: "POST",
         headers: {
           "Content-Type": "application/x-www-form-urlencoded",
-          ...(guestCookie ? { Cookie: guestCookie } : {}),
+          ...(authCookie ? { Cookie: authCookie } : {}),
         },
         body: new URLSearchParams({
           title: "Malibu Beach Getaway",
@@ -790,7 +808,7 @@ async function main() {
         redirect: "manual",
       });
       const budLoc = budRes.headers.get("location");
-      if (budLoc && guestCookie) {
+      if (budLoc && authCookie && !budLoc.startsWith("/login")) {
         const budId = budLoc.split("budgetId=")[1];
         if (budId) {
           for (const exp of [
@@ -800,7 +818,7 @@ async function main() {
           ]) {
             await fetch(new URL(`/budget/${budId}/expenses`, opts.url).toString(), {
               method: "POST",
-              headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: guestCookie },
+              headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: authCookie },
               body: new URLSearchParams(exp),
               redirect: "manual",
             });
@@ -808,7 +826,7 @@ async function main() {
         }
         const budFullUrl = new URL(budLoc, opts.url).toString();
         const budShotPath = path.join(SCREENSHOTS_DIR, SECTION_DOCS["Budget Page"].screenshotFile);
-        await captureSectionClipsCdp(browserPath, budFullUrl, [{ name: "Budget Page", topViewport: true, outPath: budShotPath }], guestCookie);
+        await captureSectionClipsCdp(browserPath, budFullUrl, [{ name: "Budget Page", topViewport: true, outPath: budShotPath }], authCookie);
         const budgetRoute = routes.find((r) => r.name === "Budget Page");
         if (budgetRoute && fs.existsSync(budShotPath)) {
           budgetRoute.screenshotRel = `screenshots/${SECTION_DOCS["Budget Page"].screenshotFile}`;

@@ -46,7 +46,7 @@
 
         <div class="text-center mt-4 small text-muted">
           Already have an account?
-          <a href="/login" class="text-dark fw-semibold text-decoration-underline">Log in</a>
+          <a href="/login?redirect=<%= encodeURIComponent(typeof redirect !== 'undefined' ? redirect : '/listings') %>" class="text-dark fw-semibold text-decoration-underline">Log in</a>
         </div>
       </div>
     </div>

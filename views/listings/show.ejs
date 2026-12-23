@@ -258,25 +258,24 @@
             </div>
           </div>
 
-          <% if (!currUser) { %>
-            <div class="row g-2 mb-3">
-              <div class="col-12 col-sm-6">
-                <input type="text" name="booking[guestName]" class="form-control form-control-sm rounded-3 py-2" placeholder="Your full name" required>
-              </div>
-              <div class="col-12 col-sm-6">
-                <input type="email" name="booking[guestEmail]" class="form-control form-control-sm rounded-3 py-2" placeholder="Email (optional)">
-              </div>
-            </div>
-          <% } %>
-
           <div id="bookingConflictAlert" class="alert alert-warning py-2 px-3 small d-none mb-3">
             Selected dates overlap an existing reservation.
           </div>
 
-          <button type="submit" id="reserveBtn" class="btn wl-btn-primary w-100 py-3 fw-semibold rounded-3 fs-6">
-            Reserve
-          </button>
-          <div class="text-center text-muted small mt-2">You won't be charged yet</div>
+          <% if (currUser) { %>
+            <button type="submit" id="reserveBtn" class="btn wl-btn-primary w-100 py-3 fw-semibold rounded-3 fs-6">
+              Reserve
+            </button>
+            <div class="text-center text-muted small mt-2">Booked as <strong>@<%= currUser.username %></strong> &middot; Instant date confirmation</div>
+          <% } else { %>
+            <a href="/login?redirect=<%= encodeURIComponent('/listings/' + listing._id) %>" class="btn wl-btn-primary w-100 py-3 fw-semibold rounded-3 fs-6 text-center d-block text-decoration-none">
+              <i class="fa-regular fa-user me-1"></i> Log in to reserve
+            </a>
+            <div class="text-center text-muted small mt-2">
+              Sign in required to book &middot;
+              <a href="/signup?redirect=<%= encodeURIComponent('/listings/' + listing._id) %>" class="text-dark fw-semibold text-decoration-underline">Create account</a>
+            </div>
+          <% } %>
 
           <hr class="my-3" />
 

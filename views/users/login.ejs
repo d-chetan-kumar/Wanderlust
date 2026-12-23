@@ -40,7 +40,7 @@
 
         <div class="text-center mt-4 small text-muted">
           New to Wanderlust?
-          <a href="/signup" class="text-dark fw-semibold text-decoration-underline">Create an account</a>
+          <a href="/signup?redirect=<%= encodeURIComponent(typeof redirect !== 'undefined' ? redirect : '/listings') %>" class="text-dark fw-semibold text-decoration-underline">Create an account</a>
         </div>
       </div>
     </div>

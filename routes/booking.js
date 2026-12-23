@@ -6,27 +6,16 @@ const ExpressError = require("../utils/ExpressError.js");
 const { bookingSchema } = require("../schema.js");
 const Listing = require("../models/listing.js");
 const Booking = require("../models/booking.js");
-const { setFlash, isMemoryMode } = require("../utils/auth.js");
+const TravelPlan = require("../models/travelPlan.js");
+const { setFlash, isMemoryMode, isLoggedIn, requireAuthApi } = require("../utils/auth.js");
 const memoryStore = require("../utils/memoryStore.js");
+const { getTodayStr } = require("../utils/dates.js");
 const { bus } = require("../utils/events.js");
 const {
   getListingAvailability,
   claimBookingAtomically,
   cancelBookingAndRelease,
 } = require("../utils/availability.js");
-
-const GUEST_BOOKINGS_COOKIE = "wl_guest_bookings";
-
-function getGuestBookingIds(req) {
-  try {
-    const raw = req.parsedCookies?.[GUEST_BOOKINGS_COOKIE];
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
 
 const validateBooking = (req, res, next) => {
   const { error } = bookingSchema.validate(req.body);
@@ -97,9 +86,35 @@ router.get("/listings/:id/availability/stream", async (req, res) => {
   });
 });
 
-// Create booking for a listing (atomic date-wise inventory claim)
+// Protected API route: list authenticated user's bookings
+router.get(
+  "/api/bookings",
+  requireAuthApi,
+  wrapAsync(async (req, res) => {
+    let bookings = [];
+    if (isMemoryMode()) {
+      const mem = memoryStore.getState();
+      bookings = mem.bookings
+        .filter((b) => b.user && String(b.user) === String(req.user._id))
+        .map((b) => ({
+          ...b,
+          listing: mem.listings.find((l) => l._id === String(b.listing)) || null,
+        }))
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    } else {
+      bookings = await Booking.find({ user: req.user._id })
+        .populate("listing")
+        .sort({ createdAt: -1 })
+        .lean();
+    }
+    res.json({ bookings });
+  })
+);
+
+// Create booking for a listing (strictly authenticated + atomic date-wise inventory claim)
 router.post(
   "/listings/:id/bookings",
+  isLoggedIn,
   validateBooking,
   wrapAsync(async (req, res) => {
     const { id } = req.params;
@@ -110,16 +125,15 @@ router.post(
       throw new ExpressError(404, "Listing not found");
     }
 
-    const { checkIn, checkOut, guests, guestName, guestEmail, idempotencyKey } =
-      req.body.booking;
+    const { checkIn, checkOut, guests, idempotencyKey } = req.body.booking;
 
     let booking;
     try {
       booking = await claimBookingAtomically({
         listing,
         reqUser: req.user,
-        guestName,
-        guestEmail,
+        guestName: req.user.username,
+        guestEmail: req.user.email,
         checkInStr: checkIn,
         checkOutStr: checkOut,
         guests,
@@ -127,23 +141,17 @@ router.post(
       });
     } catch (err) {
       if (err instanceof ExpressError && (err.statusCode === 400 || err.statusCode === 409)) {
+        if (req.headers.accept && req.headers.accept.includes("application/json")) {
+          return res.status(err.statusCode).json({ error: err.message });
+        }
         setFlash(res, "error", err.message);
         return res.redirect(`/listings/${id}`);
       }
       throw err;
     }
 
-    if (!req.user) {
-      const ids = getGuestBookingIds(req);
-      if (!ids.includes(String(booking._id))) {
-        ids.unshift(String(booking._id));
-      }
-      res.cookie(GUEST_BOOKINGS_COOKIE, JSON.stringify(ids.slice(0, 20)), {
-        httpOnly: true,
-        sameSite: "lax",
-        secure: Boolean(process.env.VERCEL),
-        maxAge: 30 * 24 * 60 * 60 * 1000,
-      });
+    if (req.headers.accept && req.headers.accept.includes("application/json")) {
+      return res.status(201).json({ booking });
     }
 
     setFlash(
@@ -155,40 +163,46 @@ router.post(
   })
 );
 
-// View trips / reservations
+// View trips, previous bookings, and saved travel plans (authenticated users only)
 router.get(
   "/trips",
+  isLoggedIn,
   wrapAsync(async (req, res) => {
     let bookings = [];
+    let savedPlans = [];
+
     if (isMemoryMode()) {
       const mem = memoryStore.getState();
-      const ids = getGuestBookingIds(req);
       bookings = mem.bookings
-        .filter((b) => (req.user ? String(b.user) === String(req.user._id) : ids.includes(String(b._id))))
+        .filter((b) => b.user && String(b.user) === String(req.user._id))
         .map((b) => ({
           ...b,
           listing: mem.listings.find((l) => l._id === String(b.listing)) || null,
         }))
         .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-    } else if (req.user) {
-      bookings = await Booking.find({ user: req.user._id })
-        .populate("listing")
-        .sort({ createdAt: -1 });
+
+      savedPlans = mem.travelPlans
+        .filter((p) => p.user && String(p.user) === String(req.user._id))
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
     } else {
-      const ids = getGuestBookingIds(req).filter((s) => /^[a-fA-F0-9]{24}$/.test(s));
-      if (ids.length) {
-        bookings = await Booking.find({ _id: { $in: ids } })
-          .populate("listing")
-          .sort({ createdAt: -1 });
-      }
+      [bookings, savedPlans] = await Promise.all([
+        Booking.find({ user: req.user._id }).populate("listing").sort({ createdAt: -1 }),
+        TravelPlan.find({ user: req.user._id }).sort({ createdAt: -1 }).lean(),
+      ]);
     }
-    res.render("bookings/index.ejs", { bookings });
+
+    res.render("bookings/index.ejs", {
+      bookings,
+      savedPlans,
+      todayStr: getTodayStr(),
+    });
   })
 );
 
-// Cancel a reservation and release inventory nights
+// Cancel a reservation and release inventory nights (authenticated owner only)
 router.patch(
   "/trips/:bookingId/cancel",
+  isLoggedIn,
   wrapAsync(async (req, res) => {
     const { bookingId } = req.params;
     const booking = isMemoryMode()
@@ -198,16 +212,19 @@ router.patch(
       throw new ExpressError(404, "Reservation not found");
     }
 
-    const guestIds = getGuestBookingIds(req);
     const ownsAsUser = req.user && booking.user && String(booking.user) === String(req.user._id);
-    const ownsAsGuest = guestIds.includes(String(booking._id));
-
-    if (!ownsAsUser && !ownsAsGuest) {
+    if (!ownsAsUser) {
+      if (req.headers.accept && req.headers.accept.includes("application/json")) {
+        return res.status(403).json({ error: "You do not have permission to cancel this reservation." });
+      }
       setFlash(res, "error", "You do not have permission to cancel this reservation.");
       return res.redirect("/trips");
     }
 
     await cancelBookingAndRelease(booking);
+    if (req.headers.accept && req.headers.accept.includes("application/json")) {
+      return res.json({ booking, cancelled: true });
+    }
     setFlash(res, "success", "Reservation cancelled and dates released.");
     res.redirect("/trips");
   })

@@ -5,18 +5,16 @@ const wrapAsync = require("../utils/wrapAsync.js");
 const ExpressError = require("../utils/ExpressError.js");
 const { TripBudget, EXPENSE_CATEGORIES } = require("../models/budget.js");
 const Booking = require("../models/booking.js");
-const { setFlash, isMemoryMode } = require("../utils/auth.js");
+const { setFlash, isMemoryMode, isLoggedIn } = require("../utils/auth.js");
 const memoryStore = require("../utils/memoryStore.js");
 
 function ownerFilter(req) {
-  return req.user ? { user: req.user._id } : { guestKey: req.guestKey };
+  return { user: req.user._id };
 }
 
 function ownsBudget(budget, req) {
-  if (!budget) return false;
-  if (req.user && budget.user && String(budget.user) === String(req.user._id)) return true;
-  if (req.guestKey && budget.guestKey && budget.guestKey === req.guestKey) return true;
-  return false;
+  if (!budget || !req.user) return false;
+  return Boolean(budget.user && String(budget.user) === String(req.user._id));
 }
 
 function summarizeBudget(budget) {
@@ -79,51 +77,37 @@ router.get(
     let budgets = [];
     let bookings = [];
 
-    if (isMemoryMode()) {
-      const mem = memoryStore.getState();
-      budgets = mem.budgets
-        .filter((b) => ownsBudget(b, req))
-        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-      bookings = mem.bookings
-        .filter((b) => b.status === "Confirmed")
-        .map((b) => ({
-          ...b,
-          listing: mem.listings.find((l) => l._id === String(b.listing)) || null,
-        }));
-    } else {
-      budgets = await TripBudget.find(ownerFilter(req)).sort({ createdAt: -1 }).lean();
-      if (req.user) {
+    if (req.user) {
+      if (isMemoryMode()) {
+        const mem = memoryStore.getState();
+        budgets = mem.budgets
+          .filter((b) => ownsBudget(b, req))
+          .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+        bookings = mem.bookings
+          .filter((b) => b.user && String(b.user) === String(req.user._id) && b.status === "Confirmed")
+          .map((b) => ({
+            ...b,
+            listing: mem.listings.find((l) => l._id === String(b.listing)) || null,
+          }));
+      } else {
+        budgets = await TripBudget.find(ownerFilter(req)).sort({ createdAt: -1 }).lean();
         bookings = await Booking.find({ user: req.user._id, status: "Confirmed" })
           .populate("listing")
           .sort({ createdAt: -1 })
           .lean();
-      } else {
-        const guestIds = (() => {
-          try {
-            return JSON.parse(req.parsedCookies?.wl_guest_bookings || "[]");
-          } catch {
-            return [];
-          }
-        })();
-        if (Array.isArray(guestIds) && guestIds.length) {
-          bookings = await Booking.find({ _id: { $in: guestIds }, status: "Confirmed" })
-            .populate("listing")
-            .sort({ createdAt: -1 })
-            .lean();
-        }
       }
     }
 
-    // If bookingId is passed and no budget exists for it yet, auto-create one from the confirmed booking
+    // If bookingId is passed and user is logged in, auto-create a budget from the confirmed booking
     let activeBudget = null;
-    if (bookingId) {
+    if (bookingId && req.user) {
       activeBudget = budgets.find((b) => String(b.booking) === String(bookingId));
       if (!activeBudget) {
         const matchedBooking = bookings.find((b) => String(b._id) === String(bookingId));
         if (matchedBooking) {
           const baseStay = Number(matchedBooking.nightlyRate || 0) * Number(matchedBooking.nights || 1);
           const payload = {
-            ...(req.user ? { user: req.user._id } : { guestKey: req.guestKey }),
+            user: req.user._id,
             booking: matchedBooking._id,
             listing: matchedBooking.listing ? matchedBooking.listing._id : undefined,
             title: matchedBooking.listing ? `${matchedBooking.listing.title} Budget` : "Trip Budget",
@@ -172,9 +156,10 @@ router.get(
   })
 );
 
-// Create or update a TripBudget
+// Create or update a TripBudget (authenticated users only)
 router.post(
   "/budget",
+  isLoggedIn,
   wrapAsync(async (req, res) => {
     const { budgetId, title, destination, totalBudget, days, accommodationCost } = req.body;
     const parsedTotal = Math.max(0, Number(totalBudget || 0));
@@ -205,7 +190,7 @@ router.post(
     }
 
     const payload = {
-      ...(req.user ? { user: req.user._id } : { guestKey: req.guestKey }),
+      user: req.user._id,
       title: (title || "My Trip Budget").trim(),
       destination: (destination || "").trim(),
       totalBudget: parsedTotal || 25000,
@@ -231,9 +216,10 @@ router.post(
   })
 );
 
-// Add expense to a TripBudget
+// Add expense to a TripBudget (authenticated owner only)
 router.post(
   "/budget/:id/expenses",
+  isLoggedIn,
   wrapAsync(async (req, res) => {
     const { id } = req.params;
     const { title, category, amount, isEstimate } = req.body;
@@ -268,9 +254,10 @@ router.post(
   })
 );
 
-// Delete expense
+// Delete expense (authenticated owner only)
 router.delete(
   "/budget/:id/expenses/:expenseId",
+  isLoggedIn,
   wrapAsync(async (req, res) => {
     const { id, expenseId } = req.params;
     if (isMemoryMode()) {

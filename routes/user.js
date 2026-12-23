@@ -8,17 +8,39 @@ const Listing = require("../models/listing.js");
 const { setSessionCookie, clearSessionCookie, setFlash, isMemoryMode } = require("../utils/auth.js");
 const memoryStore = require("../utils/memoryStore.js");
 
+function normalizeSafeRedirect(redirect) {
+  if (typeof redirect === "string" && redirect.startsWith("/") && !redirect.startsWith("//")) {
+    return redirect;
+  }
+  return "/listings";
+}
+
+router.get("/api/auth/me", (req, res) => {
+  res.json({
+    authenticated: Boolean(req.user),
+    user: req.user
+      ? {
+          id: String(req.user._id),
+          username: req.user.username,
+          email: req.user.email,
+        }
+      : null,
+    expiresAt: res.locals.sessionExpiresAt || null,
+  });
+});
+
 router.get("/signup", (req, res) => {
-  res.render("users/signup.ejs", { redirect: req.query.redirect || "/listings" });
+  res.render("users/signup.ejs", { redirect: normalizeSafeRedirect(req.query.redirect) });
 });
 
 router.post(
   "/signup",
   wrapAsync(async (req, res) => {
     const { username, email, password, redirect } = req.body;
+    const safeRedirect = normalizeSafeRedirect(redirect);
     if (!username || !email || !password || password.length < 6) {
       setFlash(res, "error", "Provide username, email, and a password of at least 6 characters.");
-      return res.redirect("/signup");
+      return res.redirect(`/signup?redirect=${encodeURIComponent(safeRedirect)}`);
     }
 
     let user;
@@ -29,7 +51,7 @@ router.post(
       );
       if (existing) {
         setFlash(res, "error", "Username or email is already registered.");
-        return res.redirect("/signup");
+        return res.redirect(`/signup?redirect=${encodeURIComponent(safeRedirect)}`);
       }
       const salt = crypto.randomBytes(16).toString("hex");
       const hash = crypto.scryptSync(password, salt, 64).toString("hex");
@@ -48,7 +70,7 @@ router.post(
       });
       if (existing) {
         setFlash(res, "error", "Username or email is already registered.");
-        return res.redirect("/signup");
+        return res.redirect(`/signup?redirect=${encodeURIComponent(safeRedirect)}`);
       }
 
       user = new User({
@@ -61,19 +83,19 @@ router.post(
 
     setSessionCookie(res, user);
     setFlash(res, "success", `Welcome to Wanderlust, ${user.username}!`);
-    const safeRedirect = redirect && redirect.startsWith("/") ? redirect : "/listings";
     res.redirect(safeRedirect);
   })
 );
 
 router.get("/login", (req, res) => {
-  res.render("users/login.ejs", { redirect: req.query.redirect || "/listings" });
+  res.render("users/login.ejs", { redirect: normalizeSafeRedirect(req.query.redirect) });
 });
 
 router.post(
   "/login",
   wrapAsync(async (req, res) => {
     const { username, password, redirect } = req.body;
+    const safeRedirect = normalizeSafeRedirect(redirect);
     const identifier = (username || "").trim();
     let user;
     let valid = false;
@@ -95,12 +117,11 @@ router.post(
 
     if (!user || !valid) {
       setFlash(res, "error", "Invalid username/email or password.");
-      return res.redirect("/login");
+      return res.redirect(`/login?redirect=${encodeURIComponent(safeRedirect)}`);
     }
 
     setSessionCookie(res, user);
     setFlash(res, "success", `Welcome back, ${user.username}!`);
-    const safeRedirect = redirect && redirect.startsWith("/") ? redirect : "/listings";
     res.redirect(safeRedirect);
   })
 );

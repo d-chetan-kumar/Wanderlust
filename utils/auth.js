@@ -11,6 +11,7 @@ const SESSION_SECRET = process.env.SESSION_SECRET || "wanderlust-airbnb-clone-se
 const SESSION_COOKIE = "wl_session";
 const FLASH_COOKIE = "wl_flash";
 const GUEST_KEY_COOKIE = "wl_guest_id";
+const SESSION_TTL_MS = Math.max(1, Number(process.env.SESSION_TTL_HOURS || 24)) * 60 * 60 * 1000;
 
 function parseCookies(cookieHeader = "") {
   const cookies = {};
@@ -45,23 +46,29 @@ function verifyPayload(token) {
     return null;
   }
   try {
-    return JSON.parse(Buffer.from(data, "base64url").toString("utf8"));
+    const payload = JSON.parse(Buffer.from(data, "base64url").toString("utf8"));
+    if (!payload || !payload.exp || Date.now() > Number(payload.exp)) {
+      return null;
+    }
+    return payload;
   } catch {
     return null;
   }
 }
 
 function setSessionCookie(res, user) {
+  const now = Date.now();
   const token = signPayload({
     userId: String(user._id),
     username: user.username,
-    iat: Date.now(),
+    iat: now,
+    exp: now + SESSION_TTL_MS,
   });
   res.cookie(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
     secure: Boolean(process.env.VERCEL),
-    maxAge: 7 * 24 * 60 * 60 * 1000,
+    maxAge: SESSION_TTL_MS,
   });
 }
 
@@ -109,14 +116,19 @@ async function attachLocals(req, res, next) {
     res.clearCookie(FLASH_COOKIE);
   }
 
-  // Current user from signed cookie
+  // Current user from signed, non-expired cookie
   res.locals.currUser = null;
   res.locals.wishlistIds = [];
+  res.locals.sessionExpiresAt = null;
   res.locals.currentPath = req.path || "/listings";
   res.locals.searchQuery = req.query.q || "";
   res.locals.activeCategory = req.query.category || "";
 
-  const sessionData = verifyPayload(cookies[SESSION_COOKIE]);
+  const rawSession = cookies[SESSION_COOKIE];
+  const sessionData = verifyPayload(rawSession);
+  if (rawSession && !sessionData) {
+    res.clearCookie(SESSION_COOKIE);
+  }
   if (sessionData && sessionData.userId) {
     try {
       const user = isMemoryMode()
@@ -124,8 +136,12 @@ async function attachLocals(req, res, next) {
         : await User.findById(sessionData.userId).select("username email wishlist");
       if (user) {
         req.user = user;
+        req.sessionData = sessionData;
         res.locals.currUser = user;
+        res.locals.sessionExpiresAt = sessionData.exp;
         res.locals.wishlistIds = (user.wishlist || []).map((id) => String(id));
+      } else {
+        res.clearCookie(SESSION_COOKIE);
       }
     } catch {
       // Proceed without user if lookup fails
@@ -135,20 +151,60 @@ async function attachLocals(req, res, next) {
   next();
 }
 
+function wantsJsonResponse(req) {
+  if (req.originalUrl && req.originalUrl.startsWith("/api/")) return true;
+  if (req.xhr) return true;
+  const accept = req.headers.accept || "";
+  return accept.includes("application/json") && !accept.includes("text/html");
+}
+
+function safeRedirectTarget(req) {
+  if (req.method === "GET" && req.originalUrl && req.originalUrl.startsWith("/") && !req.originalUrl.startsWith("//")) {
+    return req.originalUrl;
+  }
+  if (req.params && req.params.id && req.originalUrl.includes("/listings/")) {
+    return `/listings/${req.params.id}`;
+  }
+  if (req.originalUrl.includes("/planner")) return "/planner";
+  if (req.originalUrl.includes("/budget")) return "/budget";
+  return "/listings";
+}
+
 function isLoggedIn(req, res, next) {
   if (!req.user) {
+    const redirectPath = safeRedirectTarget(req);
+    const loginUrl = `/login?redirect=${encodeURIComponent(redirectPath)}`;
+    if (wantsJsonResponse(req)) {
+      return res.status(401).json({
+        error: "Authentication required. Please log in to continue.",
+        requiresAuth: true,
+        loginUrl,
+      });
+    }
     setFlash(res, "error", "Please log in to continue.");
-    const redirectTo = encodeURIComponent(req.originalUrl || "/listings");
-    return res.redirect(`/login?redirect=${redirectTo}`);
+    return res.redirect(loginUrl);
+  }
+  next();
+}
+
+function requireAuthApi(req, res, next) {
+  if (!req.user) {
+    return res.status(401).json({
+      error: "Authentication required. Please log in to continue.",
+      requiresAuth: true,
+      loginUrl: `/login?redirect=${encodeURIComponent(safeRedirectTarget(req))}`,
+    });
   }
   next();
 }
 
 module.exports = {
   isMemoryMode,
+  SESSION_TTL_MS,
   setSessionCookie,
   clearSessionCookie,
   setFlash,
   attachLocals,
   isLoggedIn,
+  requireAuthApi,
 };

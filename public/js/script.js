@@ -847,6 +847,7 @@
   document.addEventListener("submit", (e) => {
     const form = e.target;
     if (!form || form.tagName !== "FORM") return;
+    if (form.dataset.noSoftNav === "1") return;
     const method = (form.getAttribute("method") || "GET").toUpperCase();
     if (method === "GET") {
       e.preventDefault();
@@ -871,6 +872,135 @@
   });
 
   initPageFeatures();
+
+  // Floating AI Travel Concierge Widget (persists across soft navigation)
+  const chatFab = document.getElementById("wlChatbotFab");
+  const chatDrawer = document.getElementById("wlChatbotDrawer");
+  const chatClose = document.getElementById("wlChatbotClose");
+  const chatForm = document.getElementById("wlChatbotForm");
+  const chatInput = document.getElementById("wlChatbotInput");
+  const chatMessages = document.getElementById("wlChatbotMessages");
+  const chatProvider = document.getElementById("wlChatbotProvider");
+  const chatHistory = [];
+
+  function escapeChatHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function appendChatBubble(role, text, extraData = null) {
+    if (!chatMessages) return;
+    const div = document.createElement("div");
+    div.className = `wl-chat-msg ${role === "user" ? "user" : "bot"}`;
+    let html = `<div>${escapeChatHtml(text)}</div>`;
+
+    if (extraData && role === "bot") {
+      const pills = [];
+      if (extraData.weather?.current) {
+        pills.push(
+          `<span class="wl-chat-context-pill"><i class="fa-solid fa-cloud-sun me-1"></i>${escapeChatHtml(
+            `${extraData.weather.current.tempC}°C ${extraData.weather.current.condition}`
+          )}</span>`
+        );
+      }
+      (extraData.stays || []).slice(0, 2).forEach((s) => {
+        pills.push(
+          `<a href="/listings/${escapeChatHtml(s._id)}" class="wl-chat-context-pill fw-semibold"><i class="fa-solid fa-house me-1"></i>${escapeChatHtml(
+            s.title
+          )} (&#8377;${Number(s.price || 0).toLocaleString("en-IN")})</a>`
+        );
+      });
+      if (extraData.itineraryUpdated && extraData.actionSummary) {
+        pills.push(
+          `<span class="wl-chat-context-pill text-success fw-semibold"><i class="fa-solid fa-check me-1"></i>${escapeChatHtml(
+            extraData.actionSummary
+          )}</span>`
+        );
+      }
+      if (pills.length) {
+        html += `<div class="wl-chat-context-pills">${pills.join("")}</div>`;
+      }
+    }
+
+    div.innerHTML = html;
+    chatMessages.appendChild(div);
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+  }
+
+  async function sendTravelChat(promptText) {
+    const trimmed = String(promptText || "").trim();
+    if (!trimmed) return;
+    appendChatBubble("user", trimmed);
+    chatHistory.push({ role: "user", text: trimmed });
+    if (chatInput) chatInput.value = "";
+
+    const activePlanEl = document.querySelector("[data-active-plan-id]");
+    const bookingCalcEl = document.getElementById("bookingCalculator");
+    const checkedInterests = Array.from(document.querySelectorAll('input[name="interests"]:checked')).map((el) => el.value);
+
+    const payload = {
+      message: trimmed,
+      history: chatHistory.slice(-6),
+      planId: activePlanEl ? activePlanEl.dataset.activePlanId : null,
+      destination: activePlanEl ? activePlanEl.dataset.activeDestination : "",
+      listingId: bookingCalcEl ? bookingCalcEl.dataset.listingId : null,
+      interests: checkedInterests,
+    };
+
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        appendChatBubble("bot", data.error || "Unable to respond right now.");
+        return;
+      }
+      if (chatProvider && data.provider) {
+        chatProvider.textContent =
+          data.provider === "groq"
+            ? `Groq AI (${data.model}) · Live Stays & OSM`
+            : "Grounded Assistant · Live Stays & OSM";
+      }
+      const replyText = data.requiresAuthForSave
+        ? `${data.reply}\n\n(Log in to save itinerary changes.)`
+        : data.reply;
+      appendChatBubble("bot", replyText, data);
+      chatHistory.push({ role: "assistant", text: data.reply });
+
+      if (data.itineraryUpdated && activePlanEl) {
+        setTimeout(() => navigateTo(window.location.href, false), 700);
+      }
+    } catch {
+      appendChatBubble("bot", "Connection error while contacting Travel Concierge.");
+    }
+  }
+
+  if (chatFab && chatDrawer) {
+    chatFab.addEventListener("click", () => {
+      const opening = chatDrawer.classList.contains("d-none");
+      chatDrawer.classList.toggle("d-none");
+      if (opening && chatInput) chatInput.focus();
+    });
+    if (chatClose) {
+      chatClose.addEventListener("click", () => chatDrawer.classList.add("d-none"));
+    }
+    document.querySelectorAll("#wlChatbotChips [data-chat-prompt]").forEach((btn) => {
+      btn.addEventListener("click", () => sendTravelChat(btn.dataset.chatPrompt));
+    });
+    if (chatForm) {
+      chatForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (chatInput) sendTravelChat(chatInput.value);
+      });
+    }
+  }
 
   // Optional instant section focus for deep links & screenshot verification
   const focusParam = new URLSearchParams(window.location.search).get("focus");
