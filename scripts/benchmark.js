@@ -66,9 +66,24 @@ const SECTION_DOCS = {
   },
   "Trips Page": {
     howItWorks:
-      "routes/booking.js loads confirmed and cancelled Booking documents (by user ID or guest cookie), displaying check-in/checkout cards, total paid with 18% GST, and cancellation.",
+      "routes/booking.js loads confirmed and cancelled Booking documents (by user ID or guest cookie), displaying check-in/checkout cards, total paid with 18% GST, Budget link, and cancellation.",
     screenshotFile: "07-trips.jpg",
     preserveIfExists: true,
+  },
+  "Planner Page": {
+    howItWorks:
+      "routes/planner.js generates grounded day-by-day itineraries (AI when GEMINI_API_KEY/OPENAI_API_KEY is set, or real Overpass places + available date-checked stays) with interactive companion chat.",
+    screenshotFile: "13-planner.png",
+  },
+  "Budget Page": {
+    howItWorks:
+      "routes/budget.js computes confirmed stay costs + 12% service fee + 18% GST alongside user expenses, rendering an SVG category donut chart and remaining balance.",
+    screenshotFile: "14-budget.png",
+  },
+  "Availability API": {
+    howItWorks:
+      "GET /listings/:id/availability returns exclusive-checkout occupied nights from unique per-night Inventory documents, backed by SSE live updates (/availability/stream).",
+    screenshotFile: null,
   },
   "Wishlists Page": {
     howItWorks:
@@ -142,7 +157,7 @@ function findBrowserExecutable() {
   return null;
 }
 
-function captureSectionClipsCdp(browserPath, fullUrl, clips) {
+function captureSectionClipsCdp(browserPath, fullUrl, clips, cookieHeader = "") {
   return new Promise(async (resolve) => {
     const os = require("os");
     const prof = path.join(os.tmpdir(), `wl-bench-cdp-${Date.now()}`);
@@ -201,6 +216,10 @@ function captureSectionClipsCdp(browserPath, fullUrl, clips) {
         });
 
       await send("Page.enable");
+      if (cookieHeader) {
+        await send("Network.enable");
+        await send("Network.setExtraHTTPHeaders", { headers: { Cookie: cookieHeader } });
+      }
       await send("Emulation.setDeviceMetricsOverride", {
         width: 1440,
         height: 960,
@@ -212,6 +231,18 @@ function captureSectionClipsCdp(browserPath, fullUrl, clips) {
 
       const captured = {};
       for (const item of clips) {
+        if (item.topViewport) {
+          const shot = await send("Page.captureScreenshot", {
+            format: "png",
+            captureBeyondViewport: true,
+            clip: { x: 0, y: 0, width: 1440, height: 1020, scale: 1 },
+          });
+          if (shot && shot.data) {
+            fs.writeFileSync(item.outPath, Buffer.from(shot.data, "base64"));
+            captured[item.name] = true;
+          }
+          continue;
+        }
         const boxRes = await send("Runtime.evaluate", {
           expression: `(() => { const el = document.querySelector(${JSON.stringify(item.selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return { y: Math.max(0, Math.round(r.top + window.scrollY)), h: Math.round(r.height) }; })()`,
           returnByValue: true,
@@ -635,6 +666,9 @@ async function main() {
     { name: "Add Listing Form", path: "/listings/new" },
     ...(listingId ? [{ name: "Edit Listing Form", path: `/listings/${listingId}/edit` }] : []),
     { name: "Trips Page", path: "/trips" },
+    { name: "Planner Page", path: "/planner" },
+    { name: "Budget Page", path: "/budget" },
+    ...(listingId ? [{ name: "Availability API", path: `/listings/${listingId}/availability` }] : []),
     { name: "Wishlists Page", path: "/wishlists" },
     { name: "Log in Page", path: "/login" },
     { name: "Sign up Page", path: "/signup" },
@@ -656,6 +690,10 @@ async function main() {
     for (const r of routes) {
       const doc = SECTION_DOCS[r.name];
       if (!doc || !doc.screenshotFile) continue;
+      if (["Listing Detail", "Planner Page", "Budget Page"].includes(r.name)) {
+        r.howItWorks = doc.howItWorks;
+        continue; // Captured cleanly via CDP below
+      }
       const outPath = path.join(SCREENSHOTS_DIR, doc.screenshotFile);
       if (doc.preserveIfExists && fs.existsSync(outPath) && fs.statSync(outPath).size > 0) {
         r.screenshotRel = `screenshots/${doc.screenshotFile}`;
@@ -671,17 +709,29 @@ async function main() {
       r.howItWorks = doc.howItWorks;
     }
 
-    if (visualSections.length) {
-      const clips = visualSections.map((s) => ({
-        name: s.name,
-        selector: s.selector,
-        outPath: path.join(SCREENSHOTS_DIR, SECTION_DOCS[s.name].screenshotFile),
-      }));
+    if (listingId) {
+      const detailRoute = routes.find((r) => r.name === "Listing Detail");
+      const clips = [
+        {
+          name: "Listing Detail",
+          topViewport: true,
+          outPath: path.join(SCREENSHOTS_DIR, SECTION_DOCS["Listing Detail"].screenshotFile),
+        },
+        ...visualSections.map((s) => ({
+          name: s.name,
+          selector: s.selector,
+          outPath: path.join(SCREENSHOTS_DIR, SECTION_DOCS[s.name].screenshotFile),
+        })),
+      ];
       const captured = await captureSectionClipsCdp(
         browserPath,
         new URL(`/listings/${listingId}`, opts.url).toString(),
         clips
       );
+      if (detailRoute && captured["Listing Detail"]) {
+        detailRoute.screenshotRel = `screenshots/${SECTION_DOCS["Listing Detail"].screenshotFile}`;
+        detailRoute.screenshot = detailRoute.screenshotRel;
+      }
       for (const s of visualSections) {
         const doc = SECTION_DOCS[s.name];
         if (captured[s.name]) {
@@ -689,6 +739,84 @@ async function main() {
         }
         s.howItWorks = doc.howItWorks;
       }
+    }
+
+    // Seed temporary Planner & Budget session for rich populated screenshots
+    try {
+      const futureIn = new Date(Date.now() + 3 * 86400000).toISOString().split("T")[0];
+      const futureOut = new Date(Date.now() + 6 * 86400000).toISOString().split("T")[0];
+
+      const planRes = await fetch(new URL("/planner/generate", opts.url).toString(), {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          destination: "Malibu",
+          checkIn: futureIn,
+          checkOut: futureOut,
+          guests: "2",
+          budget: "18000",
+          pace: "Moderate",
+        }),
+        redirect: "manual",
+      });
+      const guestCookie = (planRes.headers.getSetCookie ? planRes.headers.getSetCookie() : [])
+        .map((c) => c.split(";")[0])
+        .find((c) => c.startsWith("wl_guest_id=")) || "";
+      const planLoc = planRes.headers.get("location");
+      if (planLoc && guestCookie) {
+        const planFullUrl = new URL(planLoc, opts.url).toString();
+        const planShotPath = path.join(SCREENSHOTS_DIR, SECTION_DOCS["Planner Page"].screenshotFile);
+        await captureSectionClipsCdp(browserPath, planFullUrl, [{ name: "Planner Page", topViewport: true, outPath: planShotPath }], guestCookie);
+        const plannerRoute = routes.find((r) => r.name === "Planner Page");
+        if (plannerRoute && fs.existsSync(planShotPath)) {
+          plannerRoute.screenshotRel = `screenshots/${SECTION_DOCS["Planner Page"].screenshotFile}`;
+          plannerRoute.screenshot = plannerRoute.screenshotRel;
+        }
+      }
+
+      const budRes = await fetch(new URL("/budget", opts.url).toString(), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          ...(guestCookie ? { Cookie: guestCookie } : {}),
+        },
+        body: new URLSearchParams({
+          title: "Malibu Beach Getaway",
+          destination: "Malibu, United States",
+          totalBudget: "18000",
+          days: "3",
+          accommodationCost: "4503",
+        }),
+        redirect: "manual",
+      });
+      const budLoc = budRes.headers.get("location");
+      if (budLoc && guestCookie) {
+        const budId = budLoc.split("budgetId=")[1];
+        if (budId) {
+          for (const exp of [
+            { title: "Coastal Café & Seafood", category: "Food", amount: "2800", isEstimate: "on" },
+            { title: "Airport Cab & Rental", category: "Transport", amount: "2100", isEstimate: "on" },
+            { title: "Ramirez Canyon Guided Tour", category: "Activities", amount: "1900", isEstimate: "on" },
+          ]) {
+            await fetch(new URL(`/budget/${budId}/expenses`, opts.url).toString(), {
+              method: "POST",
+              headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: guestCookie },
+              body: new URLSearchParams(exp),
+              redirect: "manual",
+            });
+          }
+        }
+        const budFullUrl = new URL(budLoc, opts.url).toString();
+        const budShotPath = path.join(SCREENSHOTS_DIR, SECTION_DOCS["Budget Page"].screenshotFile);
+        await captureSectionClipsCdp(browserPath, budFullUrl, [{ name: "Budget Page", topViewport: true, outPath: budShotPath }], guestCookie);
+        const budgetRoute = routes.find((r) => r.name === "Budget Page");
+        if (budgetRoute && fs.existsSync(budShotPath)) {
+          budgetRoute.screenshotRel = `screenshots/${SECTION_DOCS["Budget Page"].screenshotFile}`;
+          budgetRoute.screenshot = budgetRoute.screenshotRel;
+        }
+      }
+    } catch {
+      // Fallback to unauthenticated capture if seeding fails
     }
   }
 

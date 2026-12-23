@@ -6,9 +6,11 @@ const { listingSchema } = require("../schema.js");
 const ExpressError = require("../utils/ExpressError.js");
 const Listing = require("../models/listing.js");
 const Booking = require("../models/booking.js");
+const Inventory = require("../models/inventory.js");
 const { CATEGORIES, AMENITIES, inferCategory } = require("../utils/constants.js");
 const { setFlash, isMemoryMode } = require("../utils/auth.js");
 const memoryStore = require("../utils/memoryStore.js");
+const { getListingAvailability } = require("../utils/availability.js");
 
 function escapeRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -262,6 +264,7 @@ router.get(
         .lean();
     }
 
+    const availability = await getListingAvailability(listing._id);
     const reviews = listing.reviews || [];
     const reviewCount = reviews.length;
     const avgRating = reviewCount
@@ -274,6 +277,7 @@ router.get(
       reviewCount,
       amenitiesMeta: AMENITIES,
       upcomingBookings,
+      availability,
     });
   })
 );
@@ -364,6 +368,7 @@ router.delete(
 
     await Listing.findByIdAndDelete(id);
     await Booking.deleteMany({ listing: id });
+    await Inventory.deleteMany({ listing: id });
     setFlash(res, "success", "Listing deleted.");
     res.redirect("/listings");
   })

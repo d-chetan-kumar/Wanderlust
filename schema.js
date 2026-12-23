@@ -40,6 +40,7 @@ const bookingSchema = Joi.object({
     guests: Joi.number().integer().min(1).max(30).required(),
     guestName: Joi.string().trim().min(1).optional(),
     guestEmail: Joi.string().email({ tlds: false }).allow("", null).optional(),
+    idempotencyKey: Joi.string().trim().max(120).allow("", null).optional(),
   }).required(),
 });
 

@@ -15,6 +15,9 @@ const listingsRouter = require("./routes/listing.js");
 const reviewsRouter = require("./routes/review.js");
 const bookingsRouter = require("./routes/booking.js");
 const usersRouter = require("./routes/user.js");
+const discoveryRouter = require("./routes/discovery.js");
+const budgetRouter = require("./routes/budget.js");
+const plannerRouter = require("./routes/planner.js");
 
 const MONGO_URL =
   process.env.MONGO_URL ||
@@ -185,6 +188,9 @@ app.use("/listings", listingsRouter);
 app.use("/listings/:id/reviews", reviewsRouter);
 app.use("/", bookingsRouter);
 app.use("/", usersRouter);
+app.use("/", discoveryRouter);
+app.use("/", budgetRouter);
+app.use("/", plannerRouter);
 
 app.get("/privacy", (req, res) => {
   res.render("error.ejs", {

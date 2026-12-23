@@ -94,6 +94,9 @@
                         View stay
                       </a>
                     <% } %>
+                    <a href="/budget?bookingId=<%= booking._id %>" class="btn btn-outline-dark btn-sm rounded-3 px-3 py-2 fw-semibold" title="Plan trip budget">
+                      <i class="fa-solid fa-wallet me-1"></i>Budget
+                    </a>
                     <form method="POST" action="/trips/<%= booking._id %>/cancel?_method=PATCH" class="flex-shrink-0" onsubmit="return confirm('Cancel this reservation?');">
                       <button type="submit" class="btn btn-outline-danger btn-sm rounded-3 px-3 py-2 fw-semibold">
                         Cancel

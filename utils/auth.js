@@ -10,6 +10,7 @@ function isMemoryMode() {
 const SESSION_SECRET = process.env.SESSION_SECRET || "wanderlust-airbnb-clone-secret-key";
 const SESSION_COOKIE = "wl_session";
 const FLASH_COOKIE = "wl_flash";
+const GUEST_KEY_COOKIE = "wl_guest_id";
 
 function parseCookies(cookieHeader = "") {
   const cookies = {};
@@ -81,6 +82,18 @@ function setFlash(res, type, message) {
 async function attachLocals(req, res, next) {
   const cookies = parseCookies(req.headers.cookie);
   req.parsedCookies = cookies;
+
+  let guestKey = cookies[GUEST_KEY_COOKIE];
+  if (!guestKey || !/^[a-f0-9]{24}$/.test(guestKey)) {
+    guestKey = crypto.randomBytes(12).toString("hex");
+    res.cookie(GUEST_KEY_COOKIE, guestKey, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: Boolean(process.env.VERCEL),
+      maxAge: 30 * 24 * 60 * 60 * 1000,
+    });
+  }
+  req.guestKey = guestKey;
 
   // One-time flash message
   res.locals.success = null;

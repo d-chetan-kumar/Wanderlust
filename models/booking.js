@@ -60,10 +60,24 @@ const bookingSchema = new Schema({
     enum: ["Confirmed", "Cancelled"],
     default: "Confirmed",
   },
+  checkInStr: {
+    type: String,
+    default: "",
+  },
+  checkOutStr: {
+    type: String,
+    default: "",
+  },
+  idempotencyKey: {
+    type: String,
+    trim: true,
+  },
   createdAt: {
     type: Date,
     default: Date.now,
   },
 });
+
+bookingSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
 
 module.exports = mongoose.model("Booking", bookingSchema);

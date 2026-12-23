@@ -1,0 +1,287 @@
+<% layout("layouts/boilerplate") %>
+
+<div class="container-xl py-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 pb-4 mb-4 border-bottom">
+    <div>
+      <h2 class="fw-bold mb-1">Trip Budget &amp; Expense Tracker</h2>
+      <p class="text-muted mb-0">Track confirmed stay totals alongside food, transport, and activity expenses.</p>
+    </div>
+
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <% if (budgets.length > 1) { %>
+        <select class="form-select form-select-sm rounded-3" style="width:auto;" onchange="if(this.value) window.location.href='/budget?budgetId='+this.value;">
+          <% for (let b of budgets) { %>
+            <option value="<%= b._id %>" <%= activeBudget && String(b._id) === String(activeBudget._id) ? 'selected' : '' %>>
+              <%= b.title %>
+            </option>
+          <% } %>
+        </select>
+      <% } %>
+      <button type="button" class="btn wl-btn-dark rounded-3 px-3 py-2 fw-semibold btn-sm" data-bs-toggle="modal" data-bs-target="#newBudgetModal">
+        <i class="fa-solid fa-plus me-1"></i> New Trip Budget
+      </button>
+    </div>
+  </div>
+
+  <% if (!activeBudget) { %>
+    <div class="wl-empty-state text-center py-5 my-4 border rounded-4 p-4 bg-white">
+      <div class="wl-empty-icon mb-3"><i class="fa-solid fa-wallet"></i></div>
+      <h4 class="fw-bold mb-2">Start planning your trip budget</h4>
+      <p class="text-muted mb-4">Create a custom budget or open one directly from any confirmed reservation in Trips.</p>
+      <div class="d-flex justify-content-center gap-2 flex-wrap">
+        <button type="button" class="btn wl-btn-primary px-4 py-2 fw-semibold" data-bs-toggle="modal" data-bs-target="#newBudgetModal">
+          Create Trip Budget
+        </button>
+        <form action="/budget" method="POST" class="m-0">
+          <input type="hidden" name="title" value="Malibu Beach Getaway" />
+          <input type="hidden" name="destination" value="Malibu, United States" />
+          <input type="hidden" name="totalBudget" value="18000" />
+          <input type="hidden" name="days" value="3" />
+          <input type="hidden" name="accommodationCost" value="4503" />
+          <button type="submit" class="btn btn-outline-dark rounded-3 px-4 py-2 fw-semibold">
+            Try Sample Budget
+          </button>
+        </form>
+        <a href="/trips" class="btn btn-outline-secondary rounded-3 px-4 py-2 fw-semibold">Go to Trips</a>
+      </div>
+    </div>
+  <% } else { %>
+    <!-- Top 4 KPIs -->
+    <div class="row g-3 mb-4">
+      <div class="col-6 col-lg-3">
+        <div class="card border rounded-4 p-3 h-100 bg-white shadow-sm">
+          <div class="text-muted small fw-semibold text-uppercase">Budget</div>
+          <div class="fs-3 fw-bold mt-1">&#8377;<%= Number(activeBudget.totalBudget || 0).toLocaleString("en-IN") %></div>
+          <div class="text-muted small text-truncate"><%= activeBudget.title %></div>
+        </div>
+      </div>
+      <div class="col-6 col-lg-3">
+        <div class="card border rounded-4 p-3 h-100 bg-white shadow-sm">
+          <div class="text-muted small fw-semibold text-uppercase">Spent &amp; Planned</div>
+          <div class="fs-3 fw-bold mt-1">&#8377;<%= summary.totalSpent.toLocaleString("en-IN") %></div>
+          <div class="text-muted small"><%= summary.pctUsed %>% of budget</div>
+        </div>
+      </div>
+      <div class="col-6 col-lg-3">
+        <div class="card border rounded-4 p-3 h-100 bg-white shadow-sm">
+          <div class="text-muted small fw-semibold text-uppercase">Remaining</div>
+          <div class="fs-3 fw-bold mt-1 <%= summary.remaining < 0 ? 'text-danger' : 'text-success' %>">
+            &#8377;<%= summary.remaining.toLocaleString("en-IN") %>
+          </div>
+          <div class="text-muted small"><%= summary.remaining < 0 ? 'Over budget' : 'Available balance' %></div>
+        </div>
+      </div>
+      <div class="col-6 col-lg-3">
+        <div class="card border rounded-4 p-3 h-100 bg-white shadow-sm">
+          <div class="text-muted small fw-semibold text-uppercase">Trip Duration</div>
+          <div class="fs-3 fw-bold mt-1"><%= activeBudget.days %> day<%= activeBudget.days > 1 ? 's' : '' %></div>
+          <div class="text-muted small text-truncate"><%= activeBudget.destination || 'Custom destination' %></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="row g-4">
+      <!-- Left: Spending Categories SVG Donut + Edit Limit -->
+      <div class="col-12 col-lg-5">
+        <div class="card border rounded-4 p-4 bg-white shadow-sm mb-4">
+          <h5 class="fw-bold mb-3">Spending Categories</h5>
+          <% if (summary.slices.length === 0) { %>
+            <div class="text-center py-4 text-muted small">Add an expense or link a trip stay to see the category breakdown.</div>
+          <% } else { %>
+            <%
+              const r = 64;
+              const circ = 2 * Math.PI * r;
+              let offsetAcc = 0;
+            %>
+            <div class="d-flex flex-column align-items-center mb-3">
+              <svg width="180" height="180" viewBox="0 0 180 180" aria-label="Spending Categories Chart">
+                <circle cx="90" cy="90" r="<%= r %>" fill="none" stroke="#f1f5f9" stroke-width="24"></circle>
+                <% for (let s of summary.slices) { %>
+                  <%
+                    const dash = summary.totalSpent > 0 ? (s.amount / summary.totalSpent) * circ : 0;
+                    const dashArray = `${dash.toFixed(2)} ${(circ - dash).toFixed(2)}`;
+                    const dashOffset = (-offsetAcc).toFixed(2);
+                    offsetAcc += dash;
+                  %>
+                  <circle
+                    cx="90"
+                    cy="90"
+                    r="<%= r %>"
+                    fill="none"
+                    stroke="<%= s.color %>"
+                    stroke-width="24"
+                    stroke-dasharray="<%= dashArray %>"
+                    stroke-dashoffset="<%= dashOffset %>"
+                    transform="rotate(-90 90 90)"
+                  ></circle>
+                <% } %>
+                <text x="90" y="86" text-anchor="middle" font-size="20" font-weight="800" fill="#222222"><%= summary.pctUsed %>%</text>
+                <text x="90" y="105" text-anchor="middle" font-size="11" fill="#6a6a6a">used</text>
+              </svg>
+            </div>
+
+            <div class="d-flex flex-column gap-2">
+              <% for (let s of summary.slices) { %>
+                <div class="d-flex justify-content-between align-items-center small">
+                  <span class="d-flex align-items-center gap-2">
+                    <span class="rounded-circle d-inline-block" style="width:10px;height:10px;background:<%= s.color %>;"></span>
+                    <span class="fw-medium"><%= s.category %> (<%= s.pct %>%)</span>
+                  </span>
+                  <span class="fw-bold">&#8377;<%= s.amount.toLocaleString("en-IN") %></span>
+                </div>
+              <% } %>
+            </div>
+          <% } %>
+        </div>
+
+        <!-- Update Budget Goal Form -->
+        <div class="card border rounded-4 p-4 bg-white shadow-sm">
+          <h6 class="fw-bold mb-3">Update Budget Target</h6>
+          <form action="/budget" method="POST" class="row g-2">
+            <input type="hidden" name="budgetId" value="<%= activeBudget._id %>" />
+            <div class="col-12">
+              <label class="form-label small fw-semibold mb-1">Trip name</label>
+              <input type="text" name="title" class="form-control form-control-sm rounded-3" value="<%= activeBudget.title %>" required />
+            </div>
+            <div class="col-7">
+              <label class="form-label small fw-semibold mb-1">Budget limit (&#8377;)</label>
+              <input type="number" min="0" name="totalBudget" class="form-control form-control-sm rounded-3" value="<%= activeBudget.totalBudget %>" required />
+            </div>
+            <div class="col-5">
+              <label class="form-label small fw-semibold mb-1">Days</label>
+              <input type="number" min="1" name="days" class="form-control form-control-sm rounded-3" value="<%= activeBudget.days %>" required />
+            </div>
+            <div class="col-12 mt-3">
+              <button type="submit" class="btn btn-outline-dark btn-sm w-100 rounded-3 fw-semibold">Save Target</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- Right: Add Expense + Ledger -->
+      <div class="col-12 col-lg-7">
+        <div class="card border rounded-4 p-4 bg-white shadow-sm mb-4">
+          <h5 class="fw-bold mb-3">Add Expense</h5>
+          <form action="/budget/<%= activeBudget._id %>/expenses" method="POST" class="row g-2 align-items-end needs-validation" novalidate>
+            <div class="col-12 col-sm-5">
+              <label class="form-label small fw-semibold mb-1">Item / Description</label>
+              <input type="text" name="title" class="form-control rounded-3" placeholder="e.g. Airport cab or Dinner" required />
+            </div>
+            <div class="col-6 col-sm-3">
+              <label class="form-label small fw-semibold mb-1">Category</label>
+              <select name="category" class="form-select rounded-3">
+                <% for (let cat of categories) { %>
+                  <option value="<%= cat %>" <%= cat === 'Food' ? 'selected' : '' %>><%= cat %></option>
+                <% } %>
+              </select>
+            </div>
+            <div class="col-6 col-sm-4">
+              <label class="form-label small fw-semibold mb-1">Amount (&#8377;)</label>
+              <input type="number" min="0" step="1" name="amount" class="form-control rounded-3" placeholder="1200" required />
+            </div>
+            <div class="col-12 d-flex justify-content-between align-items-center mt-2">
+              <div class="form-check">
+                <input class="form-check-input" type="checkbox" name="isEstimate" id="isEstimateCheck" checked>
+                <label class="form-check-label small text-muted" for="isEstimateCheck">
+                  Mark as estimate (uncheck if already paid)
+                </label>
+              </div>
+              <button type="submit" class="btn wl-btn-primary px-4 py-2 rounded-3 fw-semibold btn-sm">
+                <i class="fa-solid fa-plus me-1"></i> Add expense
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Expense & Accommodation Breakdown Ledger -->
+        <div class="card border rounded-4 p-4 bg-white shadow-sm">
+          <h5 class="fw-bold mb-3">Expense Breakdown</h5>
+
+          <% if (summary.accommodationTotal > 0) { %>
+            <div class="p-3 rounded-3 border bg-light-subtle mb-3">
+              <div class="d-flex justify-content-between align-items-center">
+                <div>
+                  <span class="badge rounded-pill text-bg-success me-1">Confirmed Stay</span>
+                  <span class="fw-semibold">Accommodation &amp; Booking Fees</span>
+                </div>
+                <span class="fw-bold">&#8377;<%= summary.accommodationTotal.toLocaleString("en-IN") %></span>
+              </div>
+              <div class="text-muted small mt-1">
+                Base stay: &#8377;<%= Number(activeBudget.accommodationCost || 0).toLocaleString("en-IN") %>
+                &middot; Service fee (12%): &#8377;<%= Number(activeBudget.serviceFee || 0).toLocaleString("en-IN") %>
+                &middot; Taxes (18% GST): &#8377;<%= Number(activeBudget.taxes || 0).toLocaleString("en-IN") %>
+              </div>
+            </div>
+          <% } %>
+
+          <% if (!activeBudget.expenses || activeBudget.expenses.length === 0) { %>
+            <p class="text-muted small mb-0">No extra expenses added yet. Use the form above to track food, transport, and activities.</p>
+          <% } else { %>
+            <div class="list-group list-group-flush">
+              <% for (let exp of activeBudget.expenses) { %>
+                <div class="list-group-item px-0 py-3 d-flex justify-content-between align-items-center gap-2">
+                  <div>
+                    <div class="fw-semibold">
+                      <%= exp.title %>
+                      <span class="badge rounded-pill <%= exp.isEstimate ? 'text-bg-warning' : 'text-bg-dark' %> ms-1" style="font-size:0.68rem;">
+                        <%= exp.isEstimate ? 'Estimate' : 'Paid' %>
+                      </span>
+                    </div>
+                    <div class="text-muted small"><%= exp.category %></div>
+                  </div>
+                  <div class="d-flex align-items-center gap-3">
+                    <span class="fw-bold">&#8377;<%= Number(exp.amount || 0).toLocaleString("en-IN") %></span>
+                    <form method="POST" action="/budget/<%= activeBudget._id %>/expenses/<%= exp._id %>?_method=DELETE" class="m-0">
+                      <button type="submit" class="btn btn-sm btn-outline-danger rounded-3" aria-label="Delete expense">
+                        <i class="fa-regular fa-trash-can"></i>
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              <% } %>
+            </div>
+          <% } %>
+        </div>
+      </div>
+    </div>
+  <% } %>
+</div>
+
+<!-- Create New Budget Modal -->
+<div class="modal fade" id="newBudgetModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form class="modal-content rounded-4 border-0 shadow-lg" action="/budget" method="POST">
+      <div class="modal-header border-bottom px-4 py-3">
+        <h5 class="modal-title fw-bold">Create Trip Budget</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body p-4">
+        <div class="mb-3">
+          <label class="form-label fw-semibold">Trip Title</label>
+          <input type="text" name="title" class="form-control rounded-3" placeholder="e.g. Goa Weekend Getaway" required />
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-semibold">Destination</label>
+          <input type="text" name="destination" class="form-control rounded-3" placeholder="e.g. Goa, India" />
+        </div>
+        <div class="row g-3">
+          <div class="col-4">
+            <label class="form-label fw-semibold small">Budget (&#8377;)</label>
+            <input type="number" min="0" name="totalBudget" class="form-control rounded-3" value="25000" required />
+          </div>
+          <div class="col-4">
+            <label class="form-label fw-semibold small">Days</label>
+            <input type="number" min="1" name="days" class="form-control rounded-3" value="3" required />
+          </div>
+          <div class="col-4">
+            <label class="form-label fw-semibold small">Stay Est. (&#8377;)</label>
+            <input type="number" min="0" name="accommodationCost" class="form-control rounded-3" value="0" />
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer border-top px-4 py-3">
+        <button type="submit" class="btn wl-btn-primary px-4 py-2 rounded-3 fw-semibold">Create Budget</button>
+      </div>
+    </form>
+  </div>
+</div>

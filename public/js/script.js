@@ -5,6 +5,7 @@
   const pageCache = new Map();
   const CACHE_TTL_MS = 12000;
   let activeNavAbort = null;
+  let activeEventSource = null;
   let leafletPromise = null;
 
   // Progress bar helpers
@@ -257,14 +258,23 @@
       });
     }
 
-    // 5. Show Page: Interactive Booking Price Calculator
+    // 5. Show Page: Live Availability Calendar & Interactive Booking Calculator
     const calc = document.getElementById("bookingCalculator");
     if (calc) {
+      const listingId = calc.dataset.listingId;
       const rate = Number(calc.dataset.nightlyRate || 0);
-      let bookedRanges = [];
+      let avail = { today: new Date().toISOString().split("T")[0], bookedDates: [], heldDates: [] };
       try {
-        bookedRanges = JSON.parse(calc.dataset.bookedRanges || "[]");
+        avail = JSON.parse(calc.dataset.availability || "{}");
       } catch {}
+
+      const idempEl = document.getElementById("bookingIdempotencyKey");
+      if (idempEl && !idempEl.value) {
+        idempEl.value =
+          typeof crypto !== "undefined" && crypto.randomUUID
+            ? crypto.randomUUID()
+            : `wl-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      }
 
       const checkInEl = document.getElementById("checkIn");
       const checkOutEl = document.getElementById("checkOut");
@@ -275,26 +285,109 @@
       const totalEl = document.getElementById("calcTotal");
       const conflictAlert = document.getElementById("bookingConflictAlert");
       const reserveBtn = document.getElementById("reserveBtn");
+      const calGrid = document.getElementById("wlCalendarGrid");
+      const calMonthLabel = document.getElementById("calMonthLabel");
+      const calPrevBtn = document.getElementById("calPrevBtn");
+      const calNextBtn = document.getElementById("calNextBtn");
+
+      const toYmd = (y, m, d) =>
+        `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+
+      function enumerateLocalNights(startStr, endStr) {
+        if (!startStr || !endStr || endStr <= startStr) return [];
+        const [sy, sm, sd] = startStr.split("-").map(Number);
+        const [ey, em, ed] = endStr.split("-").map(Number);
+        const cur = new Date(sy, sm - 1, sd);
+        const end = new Date(ey, em - 1, ed);
+        const list = [];
+        while (cur < end && list.length < 90) {
+          list.push(toYmd(cur.getFullYear(), cur.getMonth(), cur.getDate()));
+          cur.setDate(cur.getDate() + 1);
+        }
+        return list;
+      }
+
+      function occupiedSet() {
+        return new Set([...(avail.bookedDates || []), ...(avail.heldDates || [])]);
+      }
+
+      let pickMode = "checkIn"; // toggles between checkIn and checkOut
+      const initDate = checkInEl && checkInEl.value ? new Date(checkInEl.value + "T12:00:00") : new Date();
+      let viewYear = initDate.getFullYear();
+      let viewMonth = initDate.getMonth();
+
+      function renderCalendar() {
+        if (!calGrid || !calMonthLabel) return;
+        const monthDate = new Date(viewYear, viewMonth, 1);
+        calMonthLabel.textContent = monthDate.toLocaleDateString("en-IN", {
+          month: "long",
+          year: "numeric",
+        });
+
+        const firstDay = monthDate.getDay();
+        const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+        const todayStr = avail.today || new Date().toISOString().split("T")[0];
+        const occ = occupiedSet();
+        const selIn = checkInEl ? checkInEl.value : "";
+        const selOut = checkOutEl ? checkOutEl.value : "";
+
+        const cells = [];
+        for (let i = 0; i < firstDay; i++) {
+          cells.push('<span class="wl-cal-day empty"></span>');
+        }
+
+        for (let day = 1; day <= daysInMonth; day++) {
+          const ymd = toYmd(viewYear, viewMonth, day);
+          const isPast = ymd < todayStr;
+          const isBooked = occ.has(ymd);
+          const isToday = ymd === todayStr;
+          const isSelected = ymd === selIn || ymd === selOut;
+          const inRange = selIn && selOut && ymd > selIn && ymd < selOut;
+
+          // Exclusive checkout: a booked night can still be selected as checkOut if picking checkOut and prior nights are free
+          let canPickAsCheckout = false;
+          if (!isPast && isBooked && pickMode === "checkOut" && selIn && ymd > selIn) {
+            const nightsBefore = enumerateLocalNights(selIn, ymd);
+            if (nightsBefore.length && nightsBefore.every((n) => !occ.has(n))) {
+              canPickAsCheckout = true;
+            }
+          }
+
+          const classes = ["wl-cal-day"];
+          if (isPast) classes.push("past");
+          else if (isBooked) classes.push("booked");
+          if (canPickAsCheckout) classes.push("checkout-allowed");
+          if (isToday) classes.push("today");
+          if (inRange) classes.push("in-range");
+          if (isSelected) classes.push("selected");
+
+          const disabled = isPast || (isBooked && !canPickAsCheckout);
+          cells.push(
+            `<button type="button" class="${classes.join(" ")}" data-date="${ymd}" ${disabled ? "disabled" : ""} title="${isBooked ? "Occupied night (checkout allowed if prior nights are free)" : ymd}">${day}</button>`
+          );
+        }
+
+        calGrid.innerHTML = cells.join("");
+      }
 
       function updateBookingCalc() {
         if (!checkInEl || !checkOutEl) return;
-        const inDate = new Date(checkInEl.value);
-        const outDate = new Date(checkOutEl.value);
+        const startStr = checkInEl.value;
+        let endStr = checkOutEl.value;
 
-        if (checkInEl.value) {
-          const nextDay = new Date(inDate);
-          nextDay.setDate(nextDay.getDate() + 1);
-          const minOut = nextDay.toISOString().split("T")[0];
+        if (startStr) {
+          const [sy, sm, sd] = startStr.split("-").map(Number);
+          const nextDay = new Date(sy, sm - 1, sd + 1);
+          const minOut = toYmd(nextDay.getFullYear(), nextDay.getMonth(), nextDay.getDate());
           checkOutEl.min = minOut;
-          if (!checkOutEl.value || outDate <= inDate) {
+          if (!endStr || endStr <= startStr) {
+            endStr = minOut;
             checkOutEl.value = minOut;
           }
         }
 
-        const start = new Date(checkInEl.value);
-        const end = new Date(checkOutEl.value);
-        const diff = Math.round((end - start) / (1000 * 60 * 60 * 24));
-        const nights = diff > 0 ? diff : 1;
+        const nightsList = enumerateLocalNights(startStr, endStr);
+        const nights = nightsList.length > 0 ? nightsList.length : 1;
 
         const base = rate * nights;
         const service = Math.round(base * 0.12);
@@ -307,13 +400,62 @@
         if (taxesEl) taxesEl.innerHTML = `&#8377;${taxes.toLocaleString("en-IN")}`;
         if (totalEl) totalEl.innerHTML = `&#8377;${total.toLocaleString("en-IN")}`;
 
-        const hasConflict = bookedRanges.some((r) => {
-          const bStart = new Date(r.checkIn);
-          const bEnd = new Date(r.checkOut);
-          return start < bEnd && end > bStart;
-        });
-        if (conflictAlert) conflictAlert.classList.toggle("d-none", !hasConflict);
+        const occ = occupiedSet();
+        const hasConflict = nightsList.some((d) => occ.has(d));
+        if (conflictAlert) {
+          conflictAlert.textContent = "Some selected nights are already reserved. Please pick free dates on the calendar.";
+          conflictAlert.classList.toggle("d-none", !hasConflict);
+        }
         if (reserveBtn) reserveBtn.disabled = hasConflict;
+        renderCalendar();
+      }
+
+      if (calGrid) {
+        calGrid.addEventListener("click", (e) => {
+          const btn = e.target.closest(".wl-cal-day[data-date]");
+          if (!btn || btn.disabled || !checkInEl || !checkOutEl) return;
+          const picked = btn.dataset.date;
+          const occ = occupiedSet();
+
+          if (pickMode === "checkIn" || !checkInEl.value || picked <= checkInEl.value) {
+            if (occ.has(picked)) return;
+            checkInEl.value = picked;
+            const [py, pm, pd] = picked.split("-").map(Number);
+            const nextDay = new Date(py, pm - 1, pd + 1);
+            checkOutEl.value = toYmd(nextDay.getFullYear(), nextDay.getMonth(), nextDay.getDate());
+            pickMode = "checkOut";
+          } else {
+            const nights = enumerateLocalNights(checkInEl.value, picked);
+            if (!nights.length || nights.some((n) => occ.has(n))) {
+              showToast("Selected range crosses an already booked night");
+              return;
+            }
+            checkOutEl.value = picked;
+            pickMode = "checkIn";
+          }
+          updateBookingCalc();
+        });
+      }
+
+      if (calPrevBtn) {
+        calPrevBtn.addEventListener("click", () => {
+          viewMonth -= 1;
+          if (viewMonth < 0) {
+            viewMonth = 11;
+            viewYear -= 1;
+          }
+          renderCalendar();
+        });
+      }
+      if (calNextBtn) {
+        calNextBtn.addEventListener("click", () => {
+          viewMonth += 1;
+          if (viewMonth > 11) {
+            viewMonth = 0;
+            viewYear += 1;
+          }
+          renderCalendar();
+        });
       }
 
       if (checkInEl && checkOutEl) {
@@ -321,12 +463,47 @@
         checkOutEl.addEventListener("change", updateBookingCalc);
         updateBookingCalc();
       }
+
+      // Refresh authoritative availability from backend on SSE, focus, or reconnect
+      async function refreshAvailability() {
+        if (!listingId || !document.body.contains(calc)) return;
+        try {
+          const res = await fetch(`/listings/${listingId}/availability`, { cache: "no-store" });
+          if (!res.ok) return;
+          const fresh = await res.json();
+          avail = fresh;
+          updateBookingCalc();
+        } catch {}
+      }
+
+      if (activeEventSource) {
+        activeEventSource.close();
+        activeEventSource = null;
+      }
+      if (listingId && typeof EventSource !== "undefined") {
+        activeEventSource = new EventSource(`/listings/${listingId}/availability/stream`);
+        const onLive = (ev) => {
+          try {
+            const data = JSON.parse(ev.data);
+            avail = data;
+            updateBookingCalc();
+          } catch {}
+        };
+        activeEventSource.addEventListener("snapshot", onLive);
+        activeEventSource.addEventListener("availability", (ev) => {
+          onLive(ev);
+          showToast("Calendar availability updated in real time");
+        });
+      }
+
+      window.addEventListener("focus", refreshAvailability, { passive: true });
     }
 
-    // 6. Show Page: Lazy Interactive Leaflet Map
+    // 6. Show Page: Lazy Interactive Leaflet Map + Grounded Nearby Places Discovery
     const mapEl = document.getElementById("listing-map");
     if (mapEl && !mapEl.dataset.wlMapInit) {
       mapEl.dataset.wlMapInit = "1";
+      const listingId = mapEl.dataset.listingId;
       const latAttr = parseFloat(mapEl.dataset.lat);
       const lngAttr = parseFloat(mapEl.dataset.lng);
       const locationText = mapEl.dataset.location || "";
@@ -335,19 +512,71 @@
       ensureLeaflet()
         .then((L) => {
           if (!document.body.contains(mapEl)) return;
+          let mapInstance = null;
+          let nearbyLayer = null;
+          let allPlaces = [];
+          let activeNearbyCat = "All";
+          const markerByKey = new Map();
+
+          function renderNearbyPlaces() {
+            const listEl = document.getElementById("nearbyPlacesList");
+            if (!listEl) return;
+            const filtered =
+              activeNearbyCat === "All"
+                ? allPlaces
+                : allPlaces.filter((p) => p.category === activeNearbyCat);
+
+            if (nearbyLayer) nearbyLayer.clearLayers();
+            markerByKey.clear();
+
+            if (!filtered.length) {
+              listEl.innerHTML =
+                '<div class="text-muted small py-3">No grounded places found for this filter nearby.</div>';
+              return;
+            }
+
+            listEl.innerHTML = filtered
+              .map(
+                (p, idx) => `
+              <div class="wl-nearby-item" data-nearby-idx="${idx}">
+                <div class="d-flex justify-content-between align-items-start gap-2">
+                  <div class="fw-semibold small text-dark"><i class="${p.icon} me-1 text-danger"></i>${p.name}</div>
+                  <span class="badge rounded-pill text-bg-light border flex-shrink-0">${p.distanceLabel}</span>
+                </div>
+                <div class="text-muted" style="font-size:0.74rem;">${p.category} &middot; ${p.kind}${p.address ? " &middot; " + p.address : ""}</div>
+              </div>`
+              )
+              .join("");
+
+            if (mapInstance && nearbyLayer) {
+              filtered.forEach((p, idx) => {
+                const m = L.circleMarker([p.lat, p.lng], {
+                  radius: 7,
+                  color: "#ffffff",
+                  weight: 2,
+                  fillColor: "#111827",
+                  fillOpacity: 0.92,
+                })
+                  .bindPopup(`<strong>${p.name}</strong><br>${p.category} &middot; ${p.distanceLabel} away`)
+                  .addTo(nearbyLayer);
+                markerByKey.set(String(idx), m);
+              });
+            }
+          }
+
           function renderMap(lat, lng) {
-            const map = L.map(mapEl, { scrollWheelZoom: false }).setView([lat, lng], 12);
+            mapInstance = L.map(mapEl, { scrollWheelZoom: false }).setView([lat, lng], 13);
             L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
               maxZoom: 18,
               attribution: "&copy; OpenStreetMap contributors",
-            }).addTo(map);
+            }).addTo(mapInstance);
 
             L.circle([lat, lng], {
               color: "#ff385c",
               fillColor: "#ff385c",
-              fillOpacity: 0.18,
-              radius: 1800,
-            }).addTo(map);
+              fillOpacity: 0.16,
+              radius: 1500,
+            }).addTo(mapInstance);
 
             const pinIcon = L.divIcon({
               className: "wl-map-pin",
@@ -357,31 +586,78 @@
             });
 
             L.marker([lat, lng], { icon: pinIcon })
-              .addTo(map)
+              .addTo(mapInstance)
               .bindPopup(`<strong>${titleText}</strong><br>${locationText}`);
+
+            nearbyLayer = L.layerGroup().addTo(mapInstance);
           }
 
-          if (!Number.isNaN(latAttr) && !Number.isNaN(lngAttr)) {
-            renderMap(latAttr, lngAttr);
-          } else if (locationText) {
-            fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(locationText)}`)
-              .then((r) => r.json())
-              .then((results) => {
-                if (results && results[0]) {
-                  renderMap(parseFloat(results[0].lat), parseFloat(results[0].lon));
-                } else {
-                  renderMap(20.5937, 78.9629);
-                }
-              })
-              .catch(() => renderMap(20.5937, 78.9629));
+          const startPromise =
+            !Number.isNaN(latAttr) && !Number.isNaN(lngAttr)
+              ? Promise.resolve({ lat: latAttr, lng: lngAttr })
+              : locationText
+              ? fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(locationText)}`)
+                  .then((r) => r.json())
+                  .then((res) => (res && res[0] ? { lat: parseFloat(res[0].lat), lng: parseFloat(res[0].lon) } : { lat: 20.5937, lng: 78.9629 }))
+                  .catch(() => ({ lat: 20.5937, lng: 78.9629 }))
+              : Promise.resolve({ lat: 20.5937, lng: 78.9629 });
+
+          startPromise.then(({ lat, lng }) => {
+            if (!document.body.contains(mapEl)) return;
+            renderMap(lat, lng);
+
+            if (listingId) {
+              fetch(`/listings/${listingId}/nearby`)
+                .then((r) => r.json())
+                .then((data) => {
+                  const srcEl = document.getElementById("nearbySourceLabel");
+                  if (srcEl) {
+                    srcEl.textContent = data.unavailable ? "Live lookup unavailable" : data.source || "OpenStreetMap";
+                  }
+                  allPlaces = data.places || [];
+                  renderNearbyPlaces();
+                })
+                .catch(() => {
+                  const srcEl = document.getElementById("nearbySourceLabel");
+                  if (srcEl) srcEl.textContent = "Unavailable";
+                });
+            }
+          });
+
+          const pillsWrap = document.getElementById("nearbyFilterPills");
+          if (pillsWrap) {
+            pillsWrap.addEventListener("click", (e) => {
+              const btn = e.target.closest("[data-nearby-cat]");
+              if (!btn) return;
+              activeNearbyCat = btn.dataset.nearbyCat;
+              pillsWrap.querySelectorAll("[data-nearby-cat]").forEach((b) => b.classList.toggle("active", b === btn));
+              renderNearbyPlaces();
+            });
+          }
+
+          const listEl = document.getElementById("nearbyPlacesList");
+          if (listEl) {
+            listEl.addEventListener("click", (e) => {
+              const row = e.target.closest("[data-nearby-idx]");
+              if (!row || !mapInstance) return;
+              const marker = markerByKey.get(row.dataset.nearbyIdx);
+              if (marker) {
+                mapInstance.setView(marker.getLatLng(), 15, { animate: true });
+                marker.openPopup();
+              }
+            });
           }
         })
         .catch(() => {});
     }
   }
 
-  // Cleanup any open Bootstrap modals/backdrops/collapses before swapping DOM
+  // Cleanup any open Bootstrap modals/backdrops/collapses/SSE before swapping DOM
   function cleanupOverlays() {
+    if (activeEventSource) {
+      activeEventSource.close();
+      activeEventSource = null;
+    }
     document.querySelectorAll(".modal").forEach((m) => {
       if (typeof bootstrap !== "undefined") {
         const inst = bootstrap.Modal.getInstance(m);

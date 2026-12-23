@@ -1,0 +1,257 @@
+<% layout("layouts/boilerplate") %>
+
+<div class="container-xl py-4">
+  <!-- Header -->
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 pb-3 mb-4 border-bottom">
+    <div>
+      <h2 class="fw-bold mb-1">Travel Companion &amp; Trip Planner</h2>
+      <p class="text-muted mb-0">
+        Generate grounded day-by-day itineraries with live stay availability and OpenStreetMap places.
+      </p>
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <% if (plans.length > 1) { %>
+        <select class="form-select form-select-sm rounded-3" style="width:auto;" onchange="if(this.value) window.location.href='/planner?planId='+this.value;">
+          <% for (let p of plans) { %>
+            <option value="<%= p._id %>" <%= activePlan && String(p._id) === String(activePlan._id) ? 'selected' : '' %>>
+              <%= p.destination %> (<%= p.checkIn %>)
+            </option>
+          <% } %>
+        </select>
+      <% } %>
+      <span class="badge rounded-pill <%= hasAiKey ? 'text-bg-success' : 'text-bg-light border text-dark' %> px-3 py-2">
+        <%= hasAiKey ? 'AI Mode Active' : 'Grounded Mode (Real Listings + OSM Places)' %>
+      </span>
+    </div>
+  </div>
+
+  <!-- Planner Setup Bar / New Trip Form -->
+  <div class="card border rounded-4 p-4 mb-4 bg-white shadow-sm">
+    <form action="/planner/generate" method="POST" class="row g-3 align-items-end needs-validation" novalidate>
+      <div class="col-12 col-md-3">
+        <label class="form-label small fw-semibold mb-1">Destination</label>
+        <input type="text" name="destination" class="form-control rounded-3" placeholder="e.g. Malibu, Florence, Tokyo" value="<%= activePlan ? activePlan.destination : '' %>" required />
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label small fw-semibold mb-1">Check-in</label>
+        <input type="date" name="checkIn" class="form-control rounded-3" value="<%= activePlan ? activePlan.checkIn : defaults.checkIn %>" required />
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label small fw-semibold mb-1">Check-out</label>
+        <input type="date" name="checkOut" class="form-control rounded-3" value="<%= activePlan ? activePlan.checkOut : defaults.checkOut %>" required />
+      </div>
+      <div class="col-4 col-md-1">
+        <label class="form-label small fw-semibold mb-1">Guests</label>
+        <input type="number" min="1" max="20" name="guests" class="form-control rounded-3" value="<%= activePlan ? activePlan.guests : 2 %>" required />
+      </div>
+      <div class="col-4 col-md-2">
+        <label class="form-label small fw-semibold mb-1">Budget (&#8377;)</label>
+        <input type="number" min="1000" step="500" name="budget" class="form-control rounded-3" value="<%= activePlan ? activePlan.budget : 25000 %>" required />
+      </div>
+      <div class="col-4 col-md-2">
+        <label class="form-label small fw-semibold mb-1">Pace</label>
+        <select name="pace" class="form-select rounded-3">
+          <% for (let p of ['Relaxed', 'Moderate', 'Packed']) { %>
+            <option value="<%= p %>" <%= activePlan && activePlan.pace === p ? 'selected' : (!activePlan && p === 'Moderate' ? 'selected' : '') %>><%= p %></option>
+          <% } %>
+        </select>
+      </div>
+      <div class="col-12 d-flex flex-wrap justify-content-between align-items-center gap-2 pt-1">
+        <div class="d-flex flex-wrap align-items-center gap-3 small">
+          <span class="fw-semibold text-muted">Vibes:</span>
+          <% for (let v of ['Cultural Immersion', 'Relaxation', 'Food & Drink', 'Outdoors']) { %>
+            <div class="form-check form-check-inline m-0">
+              <input class="form-check-input" type="checkbox" name="vibes" value="<%= v %>" id="vibe-<%= v.replace(/\W+/g,'') %>"
+                <%= (!activePlan && ['Cultural Immersion', 'Food & Drink'].includes(v)) || (activePlan && (activePlan.vibes || []).includes(v)) ? 'checked' : '' %>>
+              <label class="form-check-label" for="vibe-<%= v.replace(/\W+/g,'') %>"><%= v %></label>
+            </div>
+          <% } %>
+        </div>
+        <button type="submit" class="btn wl-btn-primary px-4 py-2 rounded-3 fw-semibold">
+          <i class="fa-solid fa-wand-magic-sparkles me-1"></i> Generate Itinerary
+        </button>
+      </div>
+    </form>
+  </div>
+
+  <% if (!activePlan) { %>
+    <div class="wl-empty-state text-center py-5 my-3 border rounded-4 p-4 bg-white">
+      <div class="wl-empty-icon mb-3"><i class="fa-solid fa-route"></i></div>
+      <h4 class="fw-bold mb-2">Plan your next adventure</h4>
+      <p class="text-muted mb-4">Enter a destination above or launch a grounded itinerary with live stay availability:</p>
+      <div class="d-flex justify-content-center flex-wrap gap-2">
+        <% for (let sample of [
+          { dest: 'Malibu', budget: 18000, pace: 'Relaxed' },
+          { dest: 'Florence', budget: 28000, pace: 'Moderate' },
+          { dest: 'Tokyo', budget: 30000, pace: 'Packed' }
+        ]) { %>
+          <form action="/planner/generate" method="POST" class="m-0">
+            <input type="hidden" name="destination" value="<%= sample.dest %>" />
+            <input type="hidden" name="checkIn" value="<%= defaults.checkIn %>" />
+            <input type="hidden" name="checkOut" value="<%= defaults.checkOut %>" />
+            <input type="hidden" name="guests" value="2" />
+            <input type="hidden" name="budget" value="<%= sample.budget %>" />
+            <input type="hidden" name="pace" value="<%= sample.pace %>" />
+            <button type="submit" class="btn btn-outline-dark rounded-pill px-3 py-2 small fw-semibold">
+              <i class="fa-solid fa-wand-magic-sparkles me-1 text-danger"></i> Try <%= sample.dest %> (3 nights)
+            </button>
+          </form>
+        <% } %>
+      </div>
+    </div>
+  <% } else { %>
+    <!-- 3-Column Companion Workspace -->
+    <div class="row g-4 align-items-start">
+      <!-- Left: Companion Chat -->
+      <div class="col-12 col-lg-4">
+        <div class="card border rounded-4 bg-white shadow-sm overflow-hidden">
+          <div class="px-3 py-3 border-bottom bg-light-subtle d-flex justify-content-between align-items-center">
+            <span class="fw-bold small"><i class="fa-regular fa-comments me-1"></i> Travel Companion</span>
+            <span class="badge rounded-pill text-bg-light border small"><%= activePlan.source %></span>
+          </div>
+          <div class="p-3 d-flex flex-column gap-3" style="max-height: 440px; overflow-y: auto;">
+            <% for (let msg of (activePlan.messages || [])) { %>
+              <div class="d-flex <%= msg.role === 'user' ? 'justify-content-end' : 'justify-content-start' %>">
+                <div class="rounded-3 px-3 py-2 small <%= msg.role === 'user' ? 'bg-dark text-white' : 'bg-light border text-dark' %>" style="max-width: 90%;">
+                  <%= msg.text %>
+                </div>
+              </div>
+            <% } %>
+          </div>
+          <form action="/planner/<%= activePlan._id %>/chat" method="POST" class="p-3 border-top d-flex gap-2">
+            <input type="text" name="message" class="form-control form-control-sm rounded-3" placeholder="Ask about stays, food, or budget..." required />
+            <button type="submit" class="btn wl-btn-dark btn-sm rounded-3 px-3">
+              <i class="fa-solid fa-paper-plane"></i>
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <!-- Center: Day-by-Day Timeline -->
+      <div class="col-12 col-lg-5">
+        <div class="card border rounded-4 p-4 bg-white shadow-sm">
+          <div class="d-flex justify-content-between align-items-center mb-3">
+            <div>
+              <h5 class="fw-bold mb-0"><%= activePlan.destination %> Itinerary</h5>
+              <div class="text-muted small"><%= activePlan.checkIn %> &rarr; <%= activePlan.checkOut %> &middot; <%= activePlan.pace %> pace</div>
+            </div>
+          </div>
+
+          <% for (let dIdx = 0; dIdx < (activePlan.days || []).length; dIdx++) { %>
+            <% const day = activePlan.days[dIdx]; %>
+            <div class="mb-4">
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <span class="badge rounded-pill text-bg-dark px-3 py-2">Day <%= day.day %> &middot; <%= day.date %></span>
+                <span class="small fw-semibold text-muted"><%= day.theme %></span>
+              </div>
+
+              <div class="d-flex flex-column gap-2">
+                <% for (let iIdx = 0; iIdx < (day.items || []).length; iIdx++) { %>
+                  <% const item = day.items[iIdx]; %>
+                  <div class="border rounded-3 p-3 bg-light-subtle">
+                    <div class="d-flex justify-content-between align-items-start gap-2">
+                      <div>
+                        <div class="fw-semibold small text-dark"><%= item.title %></div>
+                        <div class="text-muted" style="font-size:0.75rem;">
+                          <i class="fa-regular fa-clock me-1"></i><%= item.time %> (<%= item.duration %>) &middot; <%= item.category %>
+                        </div>
+                      </div>
+                      <div class="d-flex align-items-center gap-2">
+                        <span class="badge rounded-pill text-bg-light border" style="font-size:0.68rem;"><%= item.status %></span>
+                        <form method="POST" action="/planner/<%= activePlan._id %>/items/<%= dIdx %>/<%= iIdx %>?_method=DELETE" class="m-0">
+                          <button type="submit" class="btn btn-sm btn-link text-danger p-0" aria-label="Remove item">
+                            <i class="fa-solid fa-xmark"></i>
+                          </button>
+                        </form>
+                      </div>
+                    </div>
+                    <% if (item.notes) { %>
+                      <div class="text-muted small mt-1"><%= item.notes %></div>
+                    <% } %>
+                  </div>
+                <% } %>
+              </div>
+            </div>
+          <% } %>
+
+          <!-- Add Activity Form -->
+          <form action="/planner/<%= activePlan._id %>/items" method="POST" class="border-top pt-3 mt-2 row g-2">
+            <div class="col-4">
+              <select name="dayIndex" class="form-select form-select-sm rounded-3">
+                <% for (let dIdx = 0; dIdx < (activePlan.days || []).length; dIdx++) { %>
+                  <option value="<%= dIdx %>">Day <%= dIdx + 1 %></option>
+                <% } %>
+              </select>
+            </div>
+            <div class="col-4">
+              <input type="text" name="time" class="form-control form-control-sm rounded-3" value="16:00" placeholder="Time" />
+            </div>
+            <div class="col-4">
+              <select name="category" class="form-select form-select-sm rounded-3">
+                <option value="Attractions">Attractions</option>
+                <option value="Food & Dining">Food &amp; Dining</option>
+                <option value="Transit">Transit</option>
+                <option value="Activity" selected>Activity</option>
+              </select>
+            </div>
+            <div class="col-9">
+              <input type="text" name="title" class="form-control form-control-sm rounded-3" placeholder="Add activity or stop..." required />
+            </div>
+            <div class="col-3">
+              <button type="submit" class="btn wl-btn-dark btn-sm w-100 rounded-3">+ Add</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- Right: Available Matching Stays & Budget Shortcut -->
+      <div class="col-12 col-lg-3">
+        <div class="card border rounded-4 p-3 bg-white shadow-sm mb-3">
+          <h6 class="fw-bold mb-1">Available Stays</h6>
+          <p class="text-muted mb-3" style="font-size:0.75rem;">
+            Filtered for <%= activePlan.checkIn %> &rarr; <%= activePlan.checkOut %> and <%= activePlan.guests %> guest(s).
+          </p>
+
+          <% if (!recommendedStays || recommendedStays.length === 0) { %>
+            <div class="text-muted small py-2">
+              No Wanderlust listings matched "<%= activePlan.destination %>" for these dates.
+              <a href="/listings" class="d-block mt-1 text-dark fw-semibold">Browse all stays</a>
+            </div>
+          <% } else { %>
+            <div class="d-flex flex-column gap-3">
+              <% for (let stay of recommendedStays) { %>
+                <a href="/listings/<%= stay._id %>" class="text-decoration-none text-dark border rounded-3 overflow-hidden d-block">
+                  <img
+                    src="<%= (stay.image && stay.image.url) ? stay.image.url : 'https://images.unsplash.com/photo-1625505826533-5c80aca7d157?auto=format&fit=crop&w=1200&q=80' %>"
+                    alt="<%= stay.title %>"
+                    class="w-100 object-fit-cover"
+                    style="height: 110px;"
+                  />
+                  <div class="p-2">
+                    <div class="fw-semibold small text-truncate"><%= stay.title %></div>
+                    <div class="text-muted" style="font-size:0.74rem;"><%= stay.location %>, <%= stay.country %></div>
+                    <div class="d-flex justify-content-between align-items-center mt-1">
+                      <span class="fw-bold small">&#8377;<%= Number(stay.price || 0).toLocaleString("en-IN") %> <span class="fw-normal text-muted">/ night</span></span>
+                      <span class="badge rounded-pill text-bg-success" style="font-size:0.65rem;">Available</span>
+                    </div>
+                  </div>
+                </a>
+              <% } %>
+            </div>
+          <% } %>
+        </div>
+
+        <form action="/budget" method="POST" class="card border rounded-4 p-3 bg-light-subtle">
+          <input type="hidden" name="title" value="<%= activePlan.destination %> Trip Budget" />
+          <input type="hidden" name="destination" value="<%= activePlan.destination %>" />
+          <input type="hidden" name="totalBudget" value="<%= activePlan.budget %>" />
+          <input type="hidden" name="days" value="<%= Math.max(1, (activePlan.days || []).length) %>" />
+          <input type="hidden" name="accommodationCost" value="<%= recommendedStays[0] ? recommendedStays[0].price * Math.max(1, (activePlan.days || []).length) : 0 %>" />
+          <button type="submit" class="btn btn-outline-dark btn-sm w-100 rounded-3 fw-semibold">
+            <i class="fa-solid fa-wallet me-1"></i> Open in Budget Tracker
+          </button>
+        </form>
+      </div>
+    </div>
+  <% } %>
+</div>

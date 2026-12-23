@@ -8,6 +8,12 @@ const Listing = require("../models/listing.js");
 const Booking = require("../models/booking.js");
 const { setFlash, isMemoryMode } = require("../utils/auth.js");
 const memoryStore = require("../utils/memoryStore.js");
+const { bus } = require("../utils/events.js");
+const {
+  getListingAvailability,
+  claimBookingAtomically,
+  cancelBookingAndRelease,
+} = require("../utils/availability.js");
 
 const GUEST_BOOKINGS_COOKIE = "wl_guest_bookings";
 
@@ -31,7 +37,67 @@ const validateBooking = (req, res, next) => {
   next();
 };
 
-// Create booking for a listing
+// Live availability JSON endpoint for a listing
+router.get(
+  "/listings/:id/availability",
+  wrapAsync(async (req, res) => {
+    const { id } = req.params;
+    const listing = isMemoryMode()
+      ? memoryStore.getState().listings.find((l) => l._id === id)
+      : await Listing.findById(id).select("_id price maxGuests").lean();
+
+    if (!listing) {
+      return res.status(404).json({ error: "Listing not found" });
+    }
+
+    const avail = await getListingAvailability(id);
+    res.set("Cache-Control", "no-store");
+    res.json({
+      ...avail,
+      nightlyRate: listing.price,
+      maxGuests: listing.maxGuests || 4,
+    });
+  })
+);
+
+// Real-time Server-Sent Events (SSE) stream for live availability updates
+router.get("/listings/:id/availability/stream", async (req, res) => {
+  const { id } = req.params;
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  if (typeof res.flushHeaders === "function") res.flushHeaders();
+
+  try {
+    const snapshot = await getListingAvailability(id);
+    res.write(`event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`);
+  } catch {
+    // Ignore initial snapshot errors
+  }
+
+  const listener = async (payload) => {
+    try {
+      const latest = await getListingAvailability(id);
+      res.write(
+        `event: availability\ndata: ${JSON.stringify({ ...latest, trigger: payload.event })}\n\n`
+      );
+    } catch {
+      // Ignore refresh errors on disconnected stream
+    }
+  };
+
+  bus.on(`listing:${id}`, listener);
+  const keepAlive = setInterval(() => {
+    res.write(": ping\n\n");
+  }, 20000);
+
+  req.on("close", () => {
+    clearInterval(keepAlive);
+    bus.off(`listing:${id}`, listener);
+  });
+});
+
+// Create booking for a listing (atomic date-wise inventory claim)
 router.post(
   "/listings/:id/bookings",
   validateBooking,
@@ -44,100 +110,47 @@ router.post(
       throw new ExpressError(404, "Listing not found");
     }
 
-    const { checkIn, checkOut, guests, guestName, guestEmail } = req.body.booking;
-    const start = new Date(checkIn);
-    const end = new Date(checkOut);
-    start.setHours(0, 0, 0, 0);
-    end.setHours(0, 0, 0, 0);
-
-    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) {
-      setFlash(res, "error", "Check-out date must be after check-in date.");
-      return res.redirect(`/listings/${id}`);
-    }
-
-    const nights = Math.round((end - start) / (1000 * 60 * 60 * 24));
-    const numGuests = Number(guests);
-    if (listing.maxGuests && numGuests > listing.maxGuests) {
-      setFlash(res, "error", `This place allows up to ${listing.maxGuests} guests.`);
-      return res.redirect(`/listings/${id}`);
-    }
-
-    // Prevent overlapping confirmed reservations
-    const conflict = isMemoryMode()
-      ? memoryStore.getState().bookings.find(
-          (b) =>
-            String(b.listing) === String(listing._id) &&
-            b.status === "Confirmed" &&
-            new Date(b.checkIn) < end &&
-            new Date(b.checkOut) > start
-        )
-      : await Booking.findOne({
-          listing: listing._id,
-          status: "Confirmed",
-          checkIn: { $lt: end },
-          checkOut: { $gt: start },
-        });
-    if (conflict) {
-      setFlash(res, "error", "Those dates are already reserved. Please pick different dates.");
-      return res.redirect(`/listings/${id}`);
-    }
-
-    const nightlyRate = listing.price || 0;
-    const base = nightlyRate * nights;
-    const serviceFee = Math.round(base * 0.12);
-    const taxes = Math.round(base * 0.18);
-    const totalPrice = base + serviceFee + taxes;
+    const { checkIn, checkOut, guests, guestName, guestEmail, idempotencyKey } =
+      req.body.booking;
 
     let booking;
-    if (isMemoryMode()) {
-      booking = {
-        _id: memoryStore.newRandomId(),
-        listing: listing._id,
-        user: req.user ? req.user._id : undefined,
-        guestName: req.user ? req.user.username : (guestName || "").trim() || "Guest Traveler",
-        guestEmail: req.user ? req.user.email : (guestEmail || "").trim(),
-        checkIn: start,
-        checkOut: end,
-        guests: numGuests,
-        nights,
-        nightlyRate,
-        serviceFee,
-        taxes,
-        totalPrice,
-        status: "Confirmed",
-        createdAt: new Date(),
-      };
-      memoryStore.getState().bookings.unshift(booking);
-    } else {
-      booking = new Booking({
-        listing: listing._id,
-        user: req.user ? req.user._id : undefined,
-        guestName: req.user ? req.user.username : (guestName || "").trim() || "Guest Traveler",
-        guestEmail: req.user ? req.user.email : (guestEmail || "").trim(),
-        checkIn: start,
-        checkOut: end,
-        guests: numGuests,
-        nights,
-        nightlyRate,
-        serviceFee,
-        taxes,
-        totalPrice,
-        status: "Confirmed",
+    try {
+      booking = await claimBookingAtomically({
+        listing,
+        reqUser: req.user,
+        guestName,
+        guestEmail,
+        checkInStr: checkIn,
+        checkOutStr: checkOut,
+        guests,
+        idempotencyKey,
       });
-      await booking.save();
+    } catch (err) {
+      if (err instanceof ExpressError && (err.statusCode === 400 || err.statusCode === 409)) {
+        setFlash(res, "error", err.message);
+        return res.redirect(`/listings/${id}`);
+      }
+      throw err;
     }
 
     if (!req.user) {
       const ids = getGuestBookingIds(req);
-      ids.unshift(String(booking._id));
+      if (!ids.includes(String(booking._id))) {
+        ids.unshift(String(booking._id));
+      }
       res.cookie(GUEST_BOOKINGS_COOKIE, JSON.stringify(ids.slice(0, 20)), {
         httpOnly: true,
         sameSite: "lax",
+        secure: Boolean(process.env.VERCEL),
         maxAge: 30 * 24 * 60 * 60 * 1000,
       });
     }
 
-    setFlash(res, "success", `Reservation confirmed for ${nights} night${nights > 1 ? "s" : ""}!`);
+    setFlash(
+      res,
+      "success",
+      `Reservation confirmed for ${booking.nights} night${booking.nights > 1 ? "s" : ""}!`
+    );
     res.redirect("/trips");
   })
 );
@@ -173,7 +186,7 @@ router.get(
   })
 );
 
-// Cancel a reservation
+// Cancel a reservation and release inventory nights
 router.patch(
   "/trips/:bookingId/cancel",
   wrapAsync(async (req, res) => {
@@ -194,11 +207,8 @@ router.patch(
       return res.redirect("/trips");
     }
 
-    booking.status = "Cancelled";
-    if (!isMemoryMode()) {
-      await booking.save();
-    }
-    setFlash(res, "success", "Reservation cancelled.");
+    await cancelBookingAndRelease(booking);
+    setFlash(res, "success", "Reservation cancelled and dates released.");
     res.redirect("/trips");
   })
 );

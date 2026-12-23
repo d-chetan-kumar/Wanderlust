@@ -656,7 +656,8 @@ body {
 }
 
 .wl-map-container {
-  height: 360px;
+  min-height: 360px;
+  height: 380px;
   width: 100%;
   z-index: 1;
 }
@@ -664,6 +665,165 @@ body {
 #location-section,
 #reviews-section {
   scroll-margin-top: 132px;
+}
+
+/* Live Availability Calendar */
+.wl-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #166534;
+  background: #dcfce7;
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+
+.wl-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #16a34a;
+  animation: wlPulse 1.8s infinite;
+}
+
+@keyframes wlPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+
+.wl-cal-nav {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
+}
+
+.wl-cal-weekdays,
+.wl-cal-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+  text-align: center;
+}
+
+.wl-cal-weekdays span {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--wl-muted);
+  padding-bottom: 4px;
+}
+
+.wl-cal-day {
+  border: 1px solid transparent;
+  background: #f8fafc;
+  color: var(--wl-ink);
+  border-radius: 8px;
+  height: 34px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.wl-cal-day:hover:not(:disabled) {
+  border-color: var(--wl-ink);
+  background: #eef2f6;
+}
+
+.wl-cal-day.empty {
+  background: transparent;
+  cursor: default;
+}
+
+.wl-cal-day.past {
+  background: transparent;
+  color: #c4c4c4;
+  cursor: not-allowed;
+}
+
+.wl-cal-day.booked {
+  background: #fee2e2;
+  color: #b91c1c;
+  text-decoration: line-through;
+  cursor: not-allowed;
+}
+
+.wl-cal-day.checkout-allowed {
+  border: 1px dashed #dc2626;
+}
+
+.wl-cal-day.today {
+  border-color: var(--wl-ink);
+}
+
+.wl-cal-day.in-range {
+  background: #ffe4ea;
+  color: #9f1239;
+}
+
+.wl-cal-day.selected {
+  background: var(--wl-ink) !important;
+  color: #ffffff !important;
+}
+
+.wl-legend-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.wl-legend-dot.free { background: #f1f5f9; border: 1px solid #cbd5e1; }
+.wl-legend-dot.booked { background: #fee2e2; border: 1px solid #fca5a5; }
+.wl-legend-dot.selected { background: var(--wl-ink); }
+
+/* Nearby Places Discovery */
+.wl-nearby-pill {
+  border: 1px solid var(--wl-border);
+  background: #fff;
+  color: var(--wl-ink);
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 4px 12px;
+}
+
+.wl-nearby-pill.active {
+  background: var(--wl-ink);
+  border-color: var(--wl-ink);
+  color: #fff;
+}
+
+.wl-nearby-list {
+  max-height: 315px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wl-nearby-item {
+  border: 1px solid #e6e6e6;
+  background: #fff;
+  border-radius: 10px;
+  padding: 9px 11px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.wl-nearby-item:hover {
+  border-color: var(--wl-coral);
+  transform: translateY(-1px);
 }
 
 /* Reviews & Interactive Star Picker */

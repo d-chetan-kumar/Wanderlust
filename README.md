@@ -4,35 +4,39 @@ Hospitality & vacation-stay web application built with **Node.js**, **Express 5*
 
 ## Key Features
 - **Explore, Search & Filters**: Two-row navigation header with destination/guest search, category/price/guest/sort Filters modal, wishlist heart toggles, and a live **Display total before taxes (+18% GST)** toggle.
-- **Listing Details & Reservations**: Proportional stay photography with click-to-zoom lightbox modal, amenities grid, interactive Leaflet map, live booking price calculator (base + 12% service fee + 18% GST), date-conflict detection, and 5-star reviews.
-- **Trips & Wishlists**: Upcoming & cancelled reservation management (`/trips`) and saved favorites (`/wishlists`, persisted in MongoDB for signed-in users and `localStorage` for guests).
-- **Smooth Navigation**: Client-side soft navigation (`public/js/script.js`) with top progress bar, hover prefetch cache, and seamless modal cleanup.
-- **Benchmarking & Automated Visual Audit**: Built-in `scripts/benchmark.js` benchmarks every route, audits all image URLs, captures live headless-browser screenshots of every section, and generates Markdown + HTML reports.
+- **Live Date-Wise Availability & Atomic Bookings**: Per-night `Inventory` model with unique `{ listing, date }` index, exclusive checkout turnover, interactive availability calendar, idempotency keys, and real-time Server-Sent Events (`/availability/stream`).
+- **Nearby Attractions & Local Discovery**: Grounded nearby landmarks, dining, transit, and essentials fetched via OpenStreetMap Overpass API & Wikipedia Geosearch, plotted interactively on the Leaflet map.
+- **Travel Companion & Trip Planner (`/planner`)**: Generates day-by-day itineraries grounded in real available stays (date-checked) and real nearby places (AI-enhanced when `GEMINI_API_KEY` or `OPENAI_API_KEY` is set), plus interactive companion chat and activity editing.
+- **Smart Trip Budget & Expense Tracker (`/budget`)**: Combines confirmed stay + 12% service fee + 18% GST with custom food/transport/activity expenses, rendering a live SVG category donut chart and remaining balance.
+- **Smooth Navigation & Benchmarking**: Client-side soft navigation (`public/js/script.js`) with top progress bar, hover prefetch cache, and `scripts/benchmark.js` automated reporting + screenshot capture.
 
 ---
 
 ## Benchmark Results
 
 Measured with `node scripts/benchmark.js --standalone --requests=40 --concurrency=8`:
-- **Total Requests**: `520` | **Errors**: `0` | **Mean Throughput**: **`351.2 req/s`**
+- **Total Requests**: `640` | **Errors**: `0` | **Mean Throughput**: **`441.5 req/s`**
 - **Image URL Audit**: **`31 / 31`** listing & auth hero photos returning HTTP `200`
-- **Section Screenshots Captured**: **`12 / 12`** visual sections
+- **Section Screenshots Captured**: **`14 / 14`** visual sections
 
 | Section | Endpoint | Req/s | Avg (ms) | P50 (ms) | P95 (ms) | P99 (ms) | Size (KB) | OK / Err |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| Healthcheck | `/health` | 432.2 | 17.89 | 16.97 | 25.66 | 27.34 | 0 | 40/0 |
-| Explore Grid | `/listings` | 56.7 | 135.13 | 131.86 | 194.27 | 222.95 | 87.7 | 40/0 |
-| Search Query | `/listings?q=Villa` | 95.3 | 83.48 | 81.67 | 93.93 | 94.61 | 26 | 40/0 |
-| Filtered + Sort | `/listings?category=Beachfront&sort=price_asc` | 54 | 147.09 | 160.24 | 166.58 | 167.81 | 26 | 40/0 |
-| Listing Detail | `/listings/:id` | 54.7 | 145.72 | 149.93 | 176.71 | 177 | 35.5 | 40/0 |
-| Add Listing Form | `/listings/new` | 160.7 | 49.69 | 42.11 | 83.51 | 84.96 | 23 | 40/0 |
-| Edit Listing Form | `/listings/:id/edit` | 123.6 | 64.61 | 58.69 | 85.35 | 85.72 | 23.1 | 40/0 |
-| Trips Page | `/trips` | 146.9 | 54.23 | 50.71 | 66.95 | 67.12 | 10.4 | 40/0 |
-| Wishlists Page | `/wishlists` | 156.3 | 50.85 | 41.69 | 85.15 | 85.31 | 10.4 | 40/0 |
-| Log in Page | `/login` | 131.7 | 60.57 | 63.06 | 76.89 | 78.56 | 11.7 | 40/0 |
-| Sign up Page | `/signup` | 187.2 | 42.65 | 32.85 | 72.49 | 72.99 | 12.1 | 40/0 |
-| Stylesheet | `/css/style.css` | 1904.1 | 4.11 | 3.61 | 6.33 | 6.39 | 14.4 | 40/0 |
-| Client Router | `/js/script.js` | 1062.8 | 7.31 | 5.76 | 12.73 | 12.8 | 22.8 | 40/0 |
+| Healthcheck | `/health` | 1259.9 | 6.07 | 5.14 | 12.42 | 12.9 | 0.1 | 40/0 |
+| Explore Grid | `/listings` | 83.1 | 92.72 | 76.1 | 134.31 | 136.06 | 88.1 | 40/0 |
+| Search Query | `/listings?q=Villa` | 109.8 | 72.69 | 69.67 | 96.37 | 96.4 | 26.3 | 40/0 |
+| Filtered + Sort | `/listings?category=Beachfront&sort=price_asc` | 138 | 57.85 | 60.29 | 64.34 | 64.76 | 26.4 | 40/0 |
+| Listing Detail | `/listings/:id` | 94.2 | 84.79 | 81.33 | 101.65 | 104.95 | 39.4 | 40/0 |
+| Add Listing Form | `/listings/new` | 178.1 | 44.61 | 41.95 | 59.32 | 60.28 | 23.4 | 40/0 |
+| Edit Listing Form | `/listings/:id/edit` | 127.5 | 62.45 | 59.77 | 76.84 | 76.85 | 23.5 | 40/0 |
+| Trips Page | `/trips` | 193.8 | 41.18 | 39.63 | 46.01 | 46.04 | 10.8 | 40/0 |
+| Planner Page | `/planner` | 152.1 | 52.39 | 50.45 | 72.76 | 75.24 | 16.6 | 40/0 |
+| Budget Page | `/budget` | 167 | 47.78 | 39.89 | 68.75 | 69.14 | 13.7 | 40/0 |
+| Availability API | `/listings/:id/availability` | 440.8 | 17.82 | 17.79 | 19.93 | 20.17 | 0.2 | 40/0 |
+| Wishlists Page | `/wishlists` | 172.9 | 46.18 | 38.98 | 63.06 | 63.16 | 10.8 | 40/0 |
+| Log in Page | `/login` | 199 | 40.09 | 36.52 | 52.15 | 52.4 | 12.1 | 40/0 |
+| Sign up Page | `/signup` | 191.6 | 41.63 | 38.66 | 69.48 | 69.68 | 12.4 | 40/0 |
+| Stylesheet | `/css/style.css` | 1846.8 | 4.24 | 3.97 | 6.54 | 6.58 | 17.3 | 40/0 |
+| Client Router | `/js/script.js` | 1708.8 | 4.52 | 4.45 | 5.84 | 6.2 | 33.8 | 40/0 |
 
 ---
 
@@ -108,7 +112,19 @@ Measured with `node scripts/benchmark.js --standalone --requests=40 --concurrenc
 
 ![Reviews Section](benchmark/screenshots/12-reviews-section.png)
 
-### 13. Core Platform Endpoints & Assets
+### 13. Travel Companion & AI Trip Planner (`GET /planner`)
+- **How it works**: `routes/planner.js` generates day-by-day itineraries using real available stays (verified against per-night `Inventory`) and grounded nearby places (with Gemini/OpenAI enhancement when `GEMINI_API_KEY` or `OPENAI_API_KEY` is configured), plus interactive companion chat and activity editing.
+- **Benchmark**: **152.1 req/s** | Avg: `52.39 ms` | P95: `72.76 ms` | Payload: `16.6 KB`
+
+![Travel Companion and Trip Planner](benchmark/screenshots/13-planner.png)
+
+### 14. Smart Trip Budget & Expense Tracker (`GET /budget`)
+- **How it works**: `routes/budget.js` combines confirmed stay costs (base + 12% service fee + 18% GST) with custom food/transport/activity expenses, rendering a dynamic SVG category donut chart and remaining balance.
+- **Benchmark**: **167 req/s** | Avg: `47.78 ms` | P95: `68.75 ms` | Payload: `13.7 KB`
+
+![Trip Budget and Expense Tracker](benchmark/screenshots/14-budget.png)
+
+### 15. Core Platform Endpoints & Assets
 - **Healthcheck (`GET /health`)**: **1398.6 req/s** (`avg 5.44 ms`) — verifies Mongoose connection state and process uptime for Docker/cloud probes.
 - **Stylesheet (`GET /css/style.css`)**: **639.6 req/s** (`avg 12.1 ms`) — serves Wanderlust theme tokens, two-row navbar, card grid, and smooth fade transitions.
 - **Client Router (`GET /js/script.js`)**: **606.3 req/s** (`avg 12.73 ms`) — handles soft navigation, top progress bar, hover prefetching, modal body-portaling, tax switch, and booking calculations.
