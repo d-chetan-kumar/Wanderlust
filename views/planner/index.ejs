@@ -234,6 +234,11 @@
               <h5 class="fw-bold mb-0"><%= activePlan.destination %> Itinerary</h5>
               <div class="text-muted small"><%= activePlan.checkIn %> &rarr; <%= activePlan.checkOut %> &middot; <%= activePlan.pace %> pace</div>
             </div>
+            <form method="POST" action="/planner/<%= activePlan._id %>?_method=DELETE" class="m-0" onsubmit="return confirm('Delete this saved itinerary?');">
+              <button type="submit" class="btn btn-sm btn-outline-danger rounded-3">
+                <i class="fa-regular fa-trash-can me-1"></i> Delete Plan
+              </button>
+            </form>
           </div>
 
           <% for (let dIdx = 0; dIdx < (activePlan.days || []).length; dIdx++) { %>

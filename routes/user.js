@@ -81,7 +81,7 @@ router.post(
       await user.save();
     }
 
-    setSessionCookie(res, user);
+    setSessionCookie(res, user, req);
     setFlash(res, "success", `Welcome to Wanderlust, ${user.username}!`);
     res.redirect(safeRedirect);
   })
@@ -120,20 +120,23 @@ router.post(
       return res.redirect(`/login?redirect=${encodeURIComponent(safeRedirect)}`);
     }
 
-    setSessionCookie(res, user);
+    setSessionCookie(res, user, req);
     setFlash(res, "success", `Welcome back, ${user.username}!`);
     res.redirect(safeRedirect);
   })
 );
 
 router.post("/logout", (req, res) => {
-  clearSessionCookie(res);
+  clearSessionCookie(res, req);
+  if (req.headers.accept && req.headers.accept.includes("application/json")) {
+    return res.json({ loggedOut: true });
+  }
   setFlash(res, "success", "You have logged out.");
   res.redirect("/listings");
 });
 
 router.get("/logout", (req, res) => {
-  clearSessionCookie(res);
+  clearSessionCookie(res, req);
   setFlash(res, "success", "You have logged out.");
   res.redirect("/listings");
 });

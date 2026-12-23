@@ -411,4 +411,46 @@ router.delete(
   })
 );
 
+// Delete entire saved itinerary (authenticated owner only)
+router.delete(
+  "/planner/:id",
+  isLoggedIn,
+  wrapAsync(async (req, res) => {
+    const { id } = req.params;
+    if (isMemoryMode()) {
+      const plans = memoryStore.getState().travelPlans;
+      const idx = plans.findIndex((p) => p._id === id);
+      if (idx === -1 || !ownsPlan(plans[idx], req)) throw new ExpressError(403, "Unauthorized");
+      plans.splice(idx, 1);
+    } else {
+      const plan = await TravelPlan.findById(id);
+      if (!ownsPlan(plan, req)) throw new ExpressError(403, "Unauthorized");
+      await TravelPlan.findByIdAndDelete(id);
+    }
+    setFlash(res, "success", "Saved itinerary removed.");
+    res.redirect("/planner");
+  })
+);
+
+router.delete(
+  "/api/planner/plans/:id",
+  requireAuthApi,
+  wrapAsync(async (req, res) => {
+    const { id } = req.params;
+    if (isMemoryMode()) {
+      const plans = memoryStore.getState().travelPlans;
+      const idx = plans.findIndex((p) => p._id === id);
+      if (idx === -1) return res.status(404).json({ error: "Itinerary not found" });
+      if (!ownsPlan(plans[idx], req)) return res.status(403).json({ error: "Forbidden" });
+      plans.splice(idx, 1);
+    } else {
+      const plan = await TravelPlan.findById(id);
+      if (!plan) return res.status(404).json({ error: "Itinerary not found" });
+      if (!ownsPlan(plan, req)) return res.status(403).json({ error: "Forbidden" });
+      await TravelPlan.findByIdAndDelete(id);
+    }
+    res.json({ deleted: true, id });
+  })
+);
+
 module.exports = router;

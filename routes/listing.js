@@ -8,7 +8,7 @@ const Listing = require("../models/listing.js");
 const Booking = require("../models/booking.js");
 const Inventory = require("../models/inventory.js");
 const { CATEGORIES, AMENITIES, inferCategory } = require("../utils/constants.js");
-const { setFlash, isMemoryMode } = require("../utils/auth.js");
+const { setFlash, isMemoryMode, isLoggedIn, requireAuthApi } = require("../utils/auth.js");
 const memoryStore = require("../utils/memoryStore.js");
 const { getListingAvailability } = require("../utils/availability.js");
 
@@ -36,14 +36,22 @@ const validateListing = (req, res, next) => {
 };
 
 function checkOwner(listing, req, res) {
-  if (listing.owner && req.user && String(listing.owner) !== String(req.user._id)) {
-    setFlash(res, "error", "You do not have permission to modify this listing.");
-    res.redirect(`/listings/${listing._id}`);
-    return false;
-  }
-  if (listing.owner && !req.user) {
+  if (!req.user) {
+    if (req.headers.accept && req.headers.accept.includes("application/json")) {
+      res.status(401).json({ error: "Authentication required." });
+      return false;
+    }
     setFlash(res, "error", "Please log in as the host to modify this listing.");
     res.redirect(`/login?redirect=${encodeURIComponent(`/listings/${listing._id}`)}`);
+    return false;
+  }
+  if (listing.owner && String(listing.owner) !== String(req.user._id)) {
+    if (req.headers.accept && req.headers.accept.includes("application/json")) {
+      res.status(403).json({ error: "You do not have permission to modify this listing." });
+      return false;
+    }
+    setFlash(res, "error", "You do not have permission to modify this listing.");
+    res.redirect(`/listings/${listing._id}`);
     return false;
   }
   return true;
@@ -181,9 +189,10 @@ router.get("/new", (req, res) => {
   res.render("listings/new.ejs", { categories: CATEGORIES, amenitiesList: AMENITIES });
 });
 
-// Create listing
+// Create listing (authenticated users only)
 router.post(
   "/",
+  isLoggedIn,
   validateListing,
   wrapAsync(async (req, res) => {
     const payload = normalizeListingPayload(req.body.listing);
@@ -302,9 +311,10 @@ router.get(
   })
 );
 
-// Update listing
+// Update listing (authenticated owner only)
 router.put(
   "/:id",
+  isLoggedIn,
   validateListing,
   wrapAsync(async (req, res) => {
     const { id } = req.params;
@@ -345,9 +355,10 @@ router.put(
   })
 );
 
-// Delete listing
+// Delete listing (authenticated owner only)
 router.delete(
   "/:id",
+  isLoggedIn,
   wrapAsync(async (req, res) => {
     const { id } = req.params;
     if (isMemoryMode()) {
@@ -374,14 +385,12 @@ router.delete(
   })
 );
 
-// Toggle wishlist for logged-in user
+// Toggle wishlist for logged-in user (protected API route)
 router.post(
   "/:id/wishlist",
+  requireAuthApi,
   wrapAsync(async (req, res) => {
     const { id } = req.params;
-    if (!req.user) {
-      return res.status(200).json({ guest: true, id });
-    }
     if (isMemoryMode()) {
       const listing = memoryStore.getState().listings.find((l) => l._id === id);
       if (!listing) return res.status(404).json({ error: "Listing not found" });

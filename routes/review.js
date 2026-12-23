@@ -6,7 +6,7 @@ const ExpressError = require("../utils/ExpressError.js");
 const { reviewSchema } = require("../schema.js");
 const Review = require("../models/review.js");
 const Listing = require("../models/listing.js");
-const { setFlash, isMemoryMode } = require("../utils/auth.js");
+const { setFlash, isMemoryMode, isLoggedIn } = require("../utils/auth.js");
 const memoryStore = require("../utils/memoryStore.js");
 
 const validateReview = (req, res, next) => {
@@ -69,15 +69,16 @@ router.post(
   })
 );
 
-// Delete review
+// Delete review (authenticated author only)
 router.delete(
   "/:reviewId",
+  isLoggedIn,
   wrapAsync(async (req, res) => {
     const { id, reviewId } = req.params;
     if (isMemoryMode()) {
       const mem = memoryStore.getState();
       const review = mem.reviews.find((r) => r._id === reviewId);
-      if (review && review.author && (!req.user || String(review.author) !== String(req.user._id))) {
+      if (review && review.author && String(review.author) !== String(req.user._id)) {
         setFlash(res, "error", "You can only delete your own review.");
         return res.redirect(`/listings/${id}#reviews-section`);
       }
@@ -88,7 +89,7 @@ router.delete(
       return res.redirect(`/listings/${id}#reviews-section`);
     }
     const review = await Review.findById(reviewId);
-    if (review && review.author && (!req.user || String(review.author) !== String(req.user._id))) {
+    if (review && review.author && String(review.author) !== String(req.user._id)) {
       setFlash(res, "error", "You can only delete your own review.");
       return res.redirect(`/listings/${id}#reviews-section`);
     }

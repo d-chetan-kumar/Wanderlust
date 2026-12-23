@@ -111,6 +111,55 @@ router.get(
   })
 );
 
+// Protected API route: create booking (authenticated user only)
+router.post(
+  "/api/bookings",
+  requireAuthApi,
+  wrapAsync(async (req, res) => {
+    const { listingId, checkIn, checkOut, guests, idempotencyKey } = req.body || {};
+    if (!listingId) {
+      return res.status(400).json({ error: "listingId is required." });
+    }
+    const listing = isMemoryMode()
+      ? memoryStore.getState().listings.find((l) => l._id === String(listingId))
+      : await Listing.findById(listingId);
+    if (!listing) {
+      return res.status(404).json({ error: "Listing not found" });
+    }
+    const booking = await claimBookingAtomically({
+      listing,
+      reqUser: req.user,
+      guestName: req.user.username,
+      guestEmail: req.user.email,
+      checkInStr: checkIn,
+      checkOutStr: checkOut,
+      guests: Number(guests || 1),
+      idempotencyKey,
+    });
+    res.status(201).json({ booking });
+  })
+);
+
+// Protected API route: cancel booking (authenticated owner only)
+router.patch(
+  "/api/bookings/:bookingId/cancel",
+  requireAuthApi,
+  wrapAsync(async (req, res) => {
+    const { bookingId } = req.params;
+    const booking = isMemoryMode()
+      ? memoryStore.getState().bookings.find((b) => b._id === bookingId)
+      : await Booking.findById(bookingId);
+    if (!booking) {
+      return res.status(404).json({ error: "Reservation not found" });
+    }
+    if (!booking.user || String(booking.user) !== String(req.user._id)) {
+      return res.status(403).json({ error: "You do not have permission to cancel this reservation." });
+    }
+    await cancelBookingAndRelease(booking);
+    res.json({ booking, cancelled: true });
+  })
+);
+
 // Create booking for a listing (strictly authenticated + atomic date-wise inventory claim)
 router.post(
   "/listings/:id/bookings",

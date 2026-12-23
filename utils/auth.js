@@ -13,6 +13,23 @@ const FLASH_COOKIE = "wl_flash";
 const GUEST_KEY_COOKIE = "wl_guest_id";
 const SESSION_TTL_MS = Math.max(1, Number(process.env.SESSION_TTL_HOURS || 24)) * 60 * 60 * 1000;
 
+// In-memory JWT revocation list for logged-out tokens until their natural expiry
+const revokedTokens = new Map();
+
+function purgeExpiredRevocations() {
+  const now = Date.now();
+  for (const [jti, exp] of revokedTokens.entries()) {
+    if (exp <= now) revokedTokens.delete(jti);
+  }
+}
+
+function isSecureCookie(req) {
+  return Boolean(
+    process.env.VERCEL ||
+      (req && (req.secure || req.headers?.["x-forwarded-proto"] === "https"))
+  );
+}
+
 function parseCookies(cookieHeader = "") {
   const cookies = {};
   if (!cookieHeader) return cookies;
@@ -30,24 +47,35 @@ function parseCookies(cookieHeader = "") {
   return cookies;
 }
 
-function signPayload(payloadObj) {
-  const data = Buffer.from(JSON.stringify(payloadObj), "utf8").toString("base64url");
-  const sig = crypto.createHmac("sha256", SESSION_SECRET).update(data).digest("base64url");
-  return `${data}.${sig}`;
+// Standard HS256 JWT signing (header.payload.signature) using Node crypto
+function signJwt(payloadObj) {
+  const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" }), "utf8").toString("base64url");
+  const payload = Buffer.from(JSON.stringify(payloadObj), "utf8").toString("base64url");
+  const signingInput = `${header}.${payload}`;
+  const sig = crypto.createHmac("sha256", SESSION_SECRET).update(signingInput).digest("base64url");
+  return `${signingInput}.${sig}`;
 }
 
-function verifyPayload(token) {
-  if (!token || typeof token !== "string" || !token.includes(".")) return null;
-  const [data, sig] = token.split(".");
-  const expected = crypto.createHmac("sha256", SESSION_SECRET).update(data).digest("base64url");
+function verifyJwt(token) {
+  if (!token || typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [headerB64, payloadB64, sig] = parts;
+  const signingInput = `${headerB64}.${payloadB64}`;
+  const expected = crypto.createHmac("sha256", SESSION_SECRET).update(signingInput).digest("base64url");
   const sigBuf = Buffer.from(sig);
   const expBuf = Buffer.from(expected);
   if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
     return null;
   }
   try {
-    const payload = JSON.parse(Buffer.from(data, "base64url").toString("utf8"));
+    const header = JSON.parse(Buffer.from(headerB64, "base64url").toString("utf8"));
+    if (header.alg !== "HS256") return null;
+    const payload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8"));
     if (!payload || !payload.exp || Date.now() > Number(payload.exp)) {
+      return null;
+    }
+    if (payload.jti && revokedTokens.has(payload.jti)) {
       return null;
     }
     return payload;
@@ -56,32 +84,56 @@ function verifyPayload(token) {
   }
 }
 
-function setSessionCookie(res, user) {
+function extractSessionToken(req, cookies) {
+  const authHeader = req.headers?.authorization || "";
+  if (authHeader.startsWith("Bearer ")) {
+    return authHeader.slice(7).trim();
+  }
+  return cookies[SESSION_COOKIE] || "";
+}
+
+function setSessionCookie(res, user, req = null) {
   const now = Date.now();
-  const token = signPayload({
+  const token = signJwt({
+    sub: String(user._id),
     userId: String(user._id),
     username: user.username,
+    jti: crypto.randomBytes(12).toString("hex"),
     iat: now,
     exp: now + SESSION_TTL_MS,
   });
   res.cookie(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: Boolean(process.env.VERCEL),
+    secure: isSecureCookie(req),
     maxAge: SESSION_TTL_MS,
+  });
+  return token;
+}
+
+function clearSessionCookie(res, req = null) {
+  if (req) {
+    const cookies = req.parsedCookies || parseCookies(req.headers.cookie);
+    const token = extractSessionToken(req, cookies);
+    const payload = verifyJwt(token);
+    if (payload && payload.jti && payload.exp) {
+      purgeExpiredRevocations();
+      revokedTokens.set(payload.jti, Number(payload.exp));
+    }
+  }
+  res.clearCookie(SESSION_COOKIE, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: isSecureCookie(req),
   });
 }
 
-function clearSessionCookie(res) {
-  res.clearCookie(SESSION_COOKIE);
-}
-
-function setFlash(res, type, message) {
+function setFlash(res, type, message, req = null) {
   const payload = Buffer.from(JSON.stringify({ type, message }), "utf8").toString("base64url");
   res.cookie(FLASH_COOKIE, payload, {
     httpOnly: true,
     sameSite: "lax",
-    secure: Boolean(process.env.VERCEL),
+    secure: isSecureCookie(req),
     maxAge: 60 * 1000,
   });
 }
@@ -96,7 +148,7 @@ async function attachLocals(req, res, next) {
     res.cookie(GUEST_KEY_COOKIE, guestKey, {
       httpOnly: true,
       sameSite: "lax",
-      secure: Boolean(process.env.VERCEL),
+      secure: isSecureCookie(req),
       maxAge: 30 * 24 * 60 * 60 * 1000,
     });
   }
@@ -116,7 +168,7 @@ async function attachLocals(req, res, next) {
     res.clearCookie(FLASH_COOKIE);
   }
 
-  // Current user from signed, non-expired cookie
+  // Current user from verified, non-expired JWT (httpOnly cookie or Bearer header)
   res.locals.currUser = null;
   res.locals.wishlistIds = [];
   res.locals.sessionExpiresAt = null;
@@ -124,16 +176,17 @@ async function attachLocals(req, res, next) {
   res.locals.searchQuery = req.query.q || "";
   res.locals.activeCategory = req.query.category || "";
 
-  const rawSession = cookies[SESSION_COOKIE];
-  const sessionData = verifyPayload(rawSession);
-  if (rawSession && !sessionData) {
+  const rawSession = extractSessionToken(req, cookies);
+  const sessionData = verifyJwt(rawSession);
+  if (cookies[SESSION_COOKIE] && !sessionData) {
     res.clearCookie(SESSION_COOKIE);
   }
-  if (sessionData && sessionData.userId) {
+  const uid = sessionData && (sessionData.sub || sessionData.userId);
+  if (uid) {
     try {
       const user = isMemoryMode()
-        ? memoryStore.getState().users.find((u) => u._id === sessionData.userId)
-        : await User.findById(sessionData.userId).select("username email wishlist");
+        ? memoryStore.getState().users.find((u) => u._id === uid)
+        : await User.findById(uid).select("username email wishlist");
       if (user) {
         req.user = user;
         req.sessionData = sessionData;
