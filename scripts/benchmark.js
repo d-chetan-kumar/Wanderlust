@@ -66,18 +66,18 @@ const SECTION_DOCS = {
   },
   "Trips Page": {
     howItWorks:
-      "routes/booking.js loads confirmed and cancelled Booking documents (by user ID or guest cookie), displaying check-in/checkout cards, total paid with 18% GST, Budget link, and cancellation.",
+      "Protected by isLoggedIn: routes/booking.js loads the signed-in user's upcoming/previous/cancelled Booking documents and saved TravelPlans, displaying check-in/checkout cards, total paid with 18% GST, Budget link, and cancellation.",
     screenshotFile: "07-trips.jpg",
     preserveIfExists: true,
   },
   "Planner Page": {
     howItWorks:
-      "routes/planner.js generates grounded day-by-day itineraries (AI when GEMINI_API_KEY/OPENAI_API_KEY is set, or real Overpass places + available date-checked stays) with interactive companion chat.",
+      "utils/itinerary.js + routes/planner.js filter, rank, and route-optimize OpenStreetMap places across 6 user interests alongside date-checked stays and Groq AI (/api/chat) itinerary editing.",
     screenshotFile: "13-planner.png",
   },
   "Budget Page": {
     howItWorks:
-      "routes/budget.js computes confirmed stay costs + 12% service fee + 18% GST alongside user expenses, rendering an SVG category donut chart and remaining balance.",
+      "routes/budget.js computes confirmed stay costs + 12% service fee + 18% GST alongside user expenses for authenticated travelers, rendering an SVG category donut chart and remaining balance.",
     screenshotFile: "14-budget.png",
   },
   "Availability API": {
@@ -93,7 +93,7 @@ const SECTION_DOCS = {
   },
   "Log in Page": {
     howItWorks:
-      "Split-card auth UI (views/users/login.ejs) verifying scrypt password hashes and issuing HMAC-SHA256 signed httpOnly session cookies via utils/auth.js.",
+      "Split-card auth UI (views/users/login.ejs) verifying scrypt password hashes and issuing 3-part HS256 JWT httpOnly session cookies with explicit expiration via utils/auth.js.",
     screenshotFile: "09-login.png",
   },
   "Sign up Page": {
