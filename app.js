@@ -1,7 +1,15 @@
+const fs = require("fs");
+const path = require("path");
+const envFiles = [".env.local", ".env"]
+  .map((f) => path.join(__dirname, f))
+  .filter((p) => fs.existsSync(p));
+if (envFiles.length) {
+  require("dotenv").config({ path: envFiles, quiet: true });
+}
+
 const express = require("express");
 const app = express();
 const mongoose = require("mongoose");
-const path = require("path");
 const methodOverride = require("method-override");
 const ejsMate = require("ejs-mate");
 

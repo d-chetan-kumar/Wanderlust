@@ -1102,6 +1102,56 @@ body {
   color: #fff;
 }
 
+.wl-chat-msg.error {
+  align-self: flex-start;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+}
+
+.wl-chat-stays-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.wl-chat-stay-card {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  padding: 6px;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  background: #fff;
+  color: var(--wl-ink);
+  text-decoration: none;
+  transition: border-color 0.15s ease;
+}
+
+.wl-chat-stay-card:hover {
+  border-color: var(--wl-coral);
+  color: var(--wl-ink);
+}
+
+.wl-chat-stay-thumb {
+  width: 58px;
+  height: 52px;
+  border-radius: 7px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: #f3f4f6;
+}
+
+.wl-chat-expense-box {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid #e5e7eb;
+  background: #f8fafc;
+  font-size: 0.74rem;
+}
+
 .wl-chat-context-pills {
   display: flex;
   flex-wrap: wrap;

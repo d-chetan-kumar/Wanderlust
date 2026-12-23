@@ -3,11 +3,13 @@ const router = express.Router();
 
 const wrapAsync = require("../utils/wrapAsync.js");
 const Listing = require("../models/listing.js");
+const Booking = require("../models/booking.js");
 const TravelPlan = require("../models/travelPlan.js");
 const { isMemoryMode } = require("../utils/auth.js");
+const { CATEGORY_IDS } = require("../utils/constants.js");
 const memoryStore = require("../utils/memoryStore.js");
-const { getTodayStr, toDateStr } = require("../utils/dates.js");
-const { isRangeAvailable } = require("../utils/availability.js");
+const { getTodayStr, toDateStr, enumerateNights } = require("../utils/dates.js");
+const { isRangeAvailable, getListingAvailability } = require("../utils/availability.js");
 const {
   geocodeLocation,
   resolveCoordinates,
@@ -18,56 +20,56 @@ const {
   normalizePreferences,
   filterPlacesByPreferences,
   rankPlacesByMatch,
+  generatePersonalizedItinerary,
 } = require("../utils/itinerary.js");
-const { hasGroqKey, getGroqModel, runTravelChat } = require("../utils/groq.js");
+const {
+  GroqConciergeError,
+  hasGroqKey,
+  getGroqModel,
+  verifyGroqModelAccess,
+  runTravelChat,
+} = require("../utils/groq.js");
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 function escapeRegex(str) {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function getAllListingsSnapshot() {
+function summarizeListing(item) {
+  const reviews = item.reviews || [];
+  const reviewCount = reviews.length;
+  const avgRating = reviewCount
+    ? Number((reviews.reduce((s, r) => s + (r.rating || 0), 0) / reviewCount).toFixed(2))
+    : null;
+  const defaultImg =
+    "https://images.unsplash.com/photo-1625505826533-5c80aca7d157?auto=format&fit=crop&w=1200&q=80";
+
+  return {
+    _id: String(item._id),
+    title: item.title,
+    location: item.location || "",
+    country: item.country || "",
+    category: item.category || "Trending",
+    price: Number(item.price || 0),
+    maxGuests: Number(item.maxGuests || 2),
+    bedrooms: Number(item.bedrooms ?? 1),
+    bathrooms: Number(item.bathrooms || 1),
+    amenities: (item.amenities || []).slice(0, 6),
+    imageUrl: (item.image && item.image.url) || defaultImg,
+    avgRating,
+    reviewCount,
+    url: `/listings/${item._id}`,
+  };
+}
+
+async function fetchCatalogListings() {
   if (isMemoryMode()) {
-    return Promise.resolve(memoryStore.getState().listings);
+    return memoryStore.getState().listings.map((raw) => memoryStore.populateListing(raw));
   }
-  return Listing.find({}).select("title location country price maxGuests geometry image category").lean();
-}
-
-function inferDestinationFromMessage(message = "", allListings = []) {
-  const lower = message.toLowerCase();
-  const seenLocations = new Set();
-  for (const l of allListings) {
-    for (const field of [l.location, l.country]) {
-      const val = String(field || "").trim();
-      if (val && !seenLocations.has(val.toLowerCase())) {
-        seenLocations.add(val.toLowerCase());
-        if (lower.includes(val.toLowerCase())) {
-          return val;
-        }
-      }
-    }
-  }
-
-  // Fallback patterns: "in <Place>", "to <Place>", "about <Place>", "visit <Place>"
-  const match = message.match(/\b(?:in|to|for|about|visit|around)\s+([A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+)?)/);
-  if (match && match[1]) {
-    const candidate = match[1].trim();
-    if (!/^(Day|Trip|Budget|Weather|Hotels|Places|Nightlife|Itinerary)$/i.test(candidate)) {
-      return candidate;
-    }
-  }
-  return "";
-}
-
-function inferInterestsFromMessage(message = "", explicit = []) {
-  const collected = Array.isArray(explicit) ? [...explicit] : explicit ? [explicit] : [];
-  const lower = message.toLowerCase();
-  if (/trek|hike|adventure|climb|water sport|kayak/.test(lower)) collected.push("adventure");
-  if (/hist|monument|museum|fort|palace|heritage|ruins/.test(lower)) collected.push("historical");
-  if (/beach|nature|lake|park|garden|island|sunset|coast/.test(lower)) collected.push("beaches");
-  if (/shop|market|mall|nightlife|bar|club|pub/.test(lower)) collected.push("shopping");
-  if (/food|restaurant|cafe|eat|cuisine|cultur/.test(lower)) collected.push("food");
-  if (/temple|church|mosque|shrine|spiritual|religious/.test(lower)) collected.push("spiritual");
-  return collected;
+  return Listing.find({})
+    .populate({ path: "reviews", select: "rating" })
+    .lean();
 }
 
 function applyItineraryAction(plan, action) {
@@ -83,7 +85,7 @@ function applyItineraryAction(plan, action) {
       title: String(action.title).trim(),
       category: action.category || "Activity",
       location: plan.destination,
-      notes: action.notes || "Added via AI Travel Concierge",
+      notes: action.notes || "Added via Wanderlust AI Concierge",
       status: "Suggested",
       matchScore: 90,
       matchedInterests: [],
@@ -114,14 +116,589 @@ function applyItineraryAction(plan, action) {
   return null;
 }
 
-router.get("/api/chat/status", (req, res) => {
-  res.json({
-    provider: hasGroqKey() ? "groq" : "grounded-travel-assistant",
-    model: hasGroqKey() ? getGroqModel() : "live-travel-apis",
-    groqConfigured: hasGroqKey(),
-    authenticated: Boolean(req.user),
-  });
-});
+function computeStayQuote(nightlyRate, nightsCount) {
+  const base = Number(nightlyRate || 0) * nightsCount;
+  const serviceFee = Math.round(base * 0.12);
+  const taxes = Math.round(base * 0.18);
+  return {
+    nights: nightsCount,
+    nightlyRate: Number(nightlyRate || 0),
+    baseStayCost: base,
+    serviceFee,
+    taxes,
+    totalPrice: base + serviceFee + taxes,
+  };
+}
+
+function createToolExecutor({ req, activePlan, focusedListing }) {
+  const todayStr = getTodayStr();
+  let cachedCatalog = null;
+
+  async function getCatalog() {
+    if (!cachedCatalog) {
+      cachedCatalog = await fetchCatalogListings();
+    }
+    return cachedCatalog;
+  }
+
+  async function resolveTargetCoordinates(destination, listingId) {
+    const catalog = await getCatalog();
+    if (listingId) {
+      const item = catalog.find((l) => String(l._id) === String(listingId));
+      if (item) {
+        const coords = await resolveCoordinates(item);
+        return { coords, listing: item, label: `${item.location}, ${item.country}` };
+      }
+    }
+    if (destination) {
+      const rx = new RegExp(escapeRegex(destination), "i");
+      const matched = catalog.find(
+        (l) => rx.test(l.location || "") || rx.test(l.country || "") || rx.test(l.title || "")
+      );
+      if (matched) {
+        const coords = await resolveCoordinates(matched);
+        if (coords) return { coords, listing: matched, label: destination };
+      }
+      const coords = await geocodeLocation(destination);
+      return { coords, listing: null, label: destination };
+    }
+    if (focusedListing) {
+      const coords = await resolveCoordinates(focusedListing);
+      return { coords, listing: focusedListing, label: `${focusedListing.location}, ${focusedListing.country}` };
+    }
+    return { coords: null, listing: null, label: "" };
+  }
+
+  return async function executeTool(name, args = {}, collector) {
+    switch (name) {
+      case "search_listings": {
+        const catalog = await getCatalog();
+        const dest = String(args.destination || "").trim();
+        const category = CATEGORY_IDS.includes(args.category) ? args.category : "";
+        const guests = args.guests ? Math.max(1, Number(args.guests)) : null;
+        const minPrice = args.minPrice != null ? Math.max(0, Number(args.minPrice)) : null;
+        const maxPrice = args.maxPrice != null ? Math.max(0, Number(args.maxPrice)) : null;
+        const sortBy = args.sortBy || "relevance";
+
+        const rawIn = toDateStr(args.checkIn);
+        const rawOut = toDateStr(args.checkOut);
+        let nights = null;
+        if (args.checkIn && args.checkOut) {
+          if (!rawIn || !rawOut || rawIn < todayStr) {
+            return { error: `Invalid dates: check-in must be today (${todayStr}) or later, with check-out after check-in.` };
+          }
+          nights = enumerateNights(rawIn, rawOut, 60);
+          if (!nights || !nights.length) {
+            return { error: "Checkout date must be strictly after check-in date (max 60 nights)." };
+          }
+        }
+
+        let matches = catalog.filter((item) => {
+          if (dest) {
+            const rx = new RegExp(escapeRegex(dest), "i");
+            const hit =
+              rx.test(item.location || "") ||
+              rx.test(item.country || "") ||
+              rx.test(item.title || "") ||
+              rx.test(item.description || "");
+            if (!hit) return false;
+          }
+          if (category && item.category !== category) {
+            return false;
+          }
+          if (guests && Number(item.maxGuests || 2) < guests) {
+            return false;
+          }
+          const price = Number(item.price || 0);
+          if (minPrice != null && price < minPrice) return false;
+          if (maxPrice != null && price > maxPrice) return false;
+          return true;
+        });
+
+        // Sort before availability checks
+        if (sortBy === "price_asc") {
+          matches.sort((a, b) => Number(a.price || 0) - Number(b.price || 0));
+        } else if (sortBy === "price_desc") {
+          matches.sort((a, b) => Number(b.price || 0) - Number(a.price || 0));
+        } else if (sortBy === "rating_desc") {
+          matches.sort((a, b) => (summarizeListing(b).avgRating || 0) - (summarizeListing(a).avgRating || 0));
+        }
+
+        const results = [];
+        for (const item of matches) {
+          const summary = summarizeListing(item);
+          if (nights) {
+            const available = await isRangeAvailable(item._id, rawIn, rawOut);
+            if (!available) continue; // Strictly exclude unavailable properties for requested dates
+            summary.availableForDates = true;
+            summary.checkIn = rawIn;
+            summary.checkOut = rawOut;
+            summary.quote = computeStayQuote(summary.price, nights.length);
+          } else {
+            const availInfo = await getListingAvailability(item._id);
+            summary.availableForDates = null;
+            summary.upcomingBookedNightsCount = (availInfo.bookedDates || []).length + (availInfo.heldDates || []).length;
+          }
+          results.push(summary);
+          if (results.length >= 6) break;
+        }
+
+        if (results.length) {
+          collector.stays = results.slice(0, 4);
+        }
+
+        const sampleDestinations = Array.from(
+          new Set(catalog.map((l) => `${l.location}, ${l.country}`).filter(Boolean))
+        ).slice(0, 12);
+
+        return {
+          totalMatched: results.length,
+          availabilityCheckedForDates: Boolean(nights),
+          requestedCriteria: {
+            destination: dest || null,
+            category: category || null,
+            guests,
+            maxPrice,
+            checkIn: nights ? rawIn : null,
+            checkOut: nights ? rawOut : null,
+          },
+          missingDetails: {
+            needsDestination: !dest,
+            needsDates: !nights,
+            needsGuests: !guests,
+          },
+          listings: results,
+          availableCatalogDestinations: results.length === 0 || !dest ? sampleDestinations : undefined,
+        };
+      }
+
+      case "check_listing_availability": {
+        const catalog = await getCatalog();
+        const item = catalog.find((l) => String(l._id) === String(args.listingId));
+        if (!item) return { error: "Listing not found." };
+
+        const rawIn = toDateStr(args.checkIn);
+        const rawOut = toDateStr(args.checkOut);
+        if (!rawIn || !rawOut || rawIn < todayStr) {
+          return { available: false, reason: `Check-in date must be today (${todayStr}) or in the future.` };
+        }
+        const nights = enumerateNights(rawIn, rawOut, 60);
+        if (!nights || !nights.length) {
+          return { available: false, reason: "Checkout must be strictly after check-in (exclusive checkout)." };
+        }
+        const numGuests = args.guests ? Number(args.guests) : 1;
+        if (item.maxGuests && numGuests > item.maxGuests) {
+          return {
+            available: false,
+            reason: `This stay allows at most ${item.maxGuests} guests.`,
+          };
+        }
+
+        const available = await isRangeAvailable(item._id, rawIn, rawOut);
+        const summary = summarizeListing(item);
+        summary.availableForDates = available;
+        summary.checkIn = rawIn;
+        summary.checkOut = rawOut;
+        if (available) {
+          summary.quote = computeStayQuote(summary.price, nights.length);
+          collector.stays = [summary];
+        }
+        return {
+          available,
+          listing: summary,
+          exclusiveCheckoutNote: `Checkout date ${rawOut} is exclusive; occupied nights checked: ${nights.join(", ")}.`,
+        };
+      }
+
+      case "get_nearby_places": {
+        const target = await resolveTargetCoordinates(args.destination, args.listingId);
+        if (!target.coords) {
+          return { error: `Could not resolve geographic coordinates for "${args.destination || "location"}".` };
+        }
+        const maxKm = Math.max(1, Math.min(15, Number(args.maxDistanceKm || 6)));
+        const nearbyRes = await fetchNearbyPlaces(target.coords.lat, target.coords.lng, maxKm * 1000);
+        const rawPlaces = nearbyRes.places || [];
+        let ranked = rawPlaces;
+        if (Array.isArray(args.interests) && args.interests.length) {
+          const prefs = normalizePreferences({
+            destination: target.label,
+            interests: args.interests,
+            maxDistanceKm: maxKm,
+          });
+          const filtered = filterPlacesByPreferences(rawPlaces, prefs);
+          ranked = rankPlacesByMatch(filtered.length ? filtered : rawPlaces.slice(0, 12), prefs);
+        }
+        const top = ranked.slice(0, 10).map((p) => ({
+          name: p.name,
+          category: p.category,
+          kind: p.kind,
+          distanceLabel: p.distanceLabel,
+          interests: p.matchedInterests || p.interests,
+          source: p.source,
+        }));
+        collector.places = top.slice(0, 6);
+        return {
+          location: target.label,
+          source: nearbyRes.source,
+          unavailable: nearbyRes.unavailable,
+          count: top.length,
+          places: top,
+        };
+      }
+
+      case "get_weather": {
+        const target = await resolveTargetCoordinates(args.destination, args.listingId);
+        if (!target.coords) {
+          return { error: `Unable to locate "${args.destination || "destination"}" for weather lookup.` };
+        }
+        const forecast = await fetchWeatherForecast(target.coords.lat, target.coords.lng);
+        if (!forecast) {
+          return { unavailable: true, error: "Open-Meteo weather forecast is temporarily unavailable." };
+        }
+        collector.weather = { destination: target.label, ...forecast };
+        return {
+          destination: target.label,
+          source: "Open-Meteo",
+          current: forecast.current,
+          dailyForecast: (forecast.daily || []).slice(0, 5),
+        };
+      }
+
+      case "estimate_trip_expenses": {
+        const catalog = await getCatalog();
+        const nights = Math.max(1, Math.min(30, Number(args.nights || 3)));
+        const guests = Math.max(1, Math.min(20, Number(args.guests || 2)));
+
+        let matchedListing = null;
+        if (args.listingId) {
+          matchedListing = catalog.find((l) => String(l._id) === String(args.listingId)) || null;
+        } else if (args.destination) {
+          const rx = new RegExp(escapeRegex(args.destination), "i");
+          matchedListing =
+            catalog.find((l) => rx.test(l.location || "") || rx.test(l.country || "")) || null;
+        } else if (focusedListing) {
+          matchedListing = focusedListing;
+        }
+
+        let nightlyRate;
+        let pricingBasis;
+        if (matchedListing) {
+          nightlyRate = Number(matchedListing.price || 0);
+          pricingBasis = `Confirmed Wanderlust rate from "${matchedListing.title}" (${matchedListing.location})`;
+          const sSummary = summarizeListing(matchedListing);
+          sSummary.quote = computeStayQuote(nightlyRate, nights);
+          if (!collector.stays.length) collector.stays = [sSummary];
+        } else {
+          const tier = args.budgetTier || "moderate";
+          nightlyRate = tier === "budget" ? 1800 : tier === "luxury" ? 5500 : 3200;
+          pricingBasis = `Illustrative ${tier} nightly estimate (no matching Wanderlust listing selected yet)`;
+        }
+
+        const accomQuote = computeStayQuote(nightlyRate, nights);
+        const dailyFoodPerGuest = args.budgetTier === "luxury" ? 1600 : args.budgetTier === "budget" ? 550 : 900;
+        const foodEstimate = nights * guests * dailyFoodPerGuest;
+        const transportEstimate = nights * 750;
+        const activitiesEstimate = nights * guests * 650;
+        const estimatedTotal = accomQuote.totalPrice + foodEstimate + transportEstimate + activitiesEstimate;
+
+        const breakdown = {
+          destination: args.destination || (matchedListing ? matchedListing.location : null),
+          nights,
+          guests,
+          pricingBasis,
+          accommodationConfirmedFormula: {
+            nightlyRate: accomQuote.nightlyRate,
+            baseStayCost: accomQuote.baseStayCost,
+            serviceFee12Pct: accomQuote.serviceFee,
+            taxes18PctGst: accomQuote.taxes,
+            stayTotal: accomQuote.totalPrice,
+          },
+          estimatedVariableExpenses: {
+            foodEstimate,
+            transportEstimate,
+            activitiesEstimate,
+            note: "Food, local transport, and activity amounts are estimates and not confirmed charges.",
+          },
+          estimatedGrandTotal: estimatedTotal,
+        };
+        collector.expensesEstimate = {
+          nights,
+          guests,
+          stayTotal: accomQuote.totalPrice,
+          foodEstimate,
+          transportEstimate,
+          activitiesEstimate,
+          estimatedTotal,
+          isRealListingPrice: Boolean(matchedListing),
+        };
+        return breakdown;
+      }
+
+      case "generate_itinerary": {
+        const dest = String(args.destination || "").trim();
+        if (!dest) return { error: "Destination is required." };
+
+        const numDays = Math.max(1, Math.min(7, Number(args.nights || 3)));
+        const dInDate = new Date();
+        dInDate.setDate(dInDate.getDate() + 2);
+        const checkIn = toDateStr(args.checkIn) || toDateStr(dInDate);
+        const checkOutDate = new Date(checkIn + "T12:00:00");
+        checkOutDate.setDate(checkOutDate.getDate() + numDays);
+        const checkOut = toDateStr(args.checkOut) || toDateStr(checkOutDate);
+        const nights = enumerateNights(checkIn, checkOut, 14) || [checkIn];
+
+        const guests = Math.max(1, Number(args.guests || 2));
+        const budget = Math.max(1000, Number(args.budget || 25000));
+        const pace = ["Relaxed", "Moderate", "Packed"].includes(args.pace) ? args.pace : "Moderate";
+        const maxDistanceKm = Math.max(1, Math.min(18, Number(args.maxDistanceKm || 8)));
+
+        const catalog = await getCatalog();
+        const rx = new RegExp(escapeRegex(dest), "i");
+        const candidates = catalog.filter(
+          (l) =>
+            (rx.test(l.location || "") || rx.test(l.country || "") || rx.test(l.title || "")) &&
+            Number(l.maxGuests || 2) >= guests
+        );
+        const stays = [];
+        for (const c of candidates) {
+          if (await isRangeAvailable(c._id, checkIn, checkOut)) {
+            stays.push(c);
+          }
+        }
+        stays.sort((a, b) => Number(a.price || 0) - Number(b.price || 0));
+
+        let center = stays[0] ? await resolveCoordinates(stays[0]) : null;
+        if (!center) center = await geocodeLocation(dest);
+
+        const personalized = await generatePersonalizedItinerary({
+          destination: dest,
+          nights,
+          guests,
+          budget,
+          pace,
+          interests: args.interests || [],
+          maxDistanceKm,
+          preferredActivities: args.preferredActivities || "",
+          stays,
+          center,
+        });
+
+        if (stays.length) {
+          collector.stays = stays.slice(0, 3).map(summarizeListing);
+        }
+        if (personalized.weather) {
+          collector.weather = { destination: dest, ...personalized.weather };
+        }
+
+        let savedPlan = null;
+        if (args.save) {
+          if (!req.user) {
+            collector.requiresAuthForSave = true;
+            return {
+              saved: false,
+              requiresAuth: true,
+              error: "User is not logged in. Saving an itinerary requires logging in.",
+              previewDays: personalized.days,
+              pipelineStats: personalized.pipelineStats,
+            };
+          }
+
+          const payload = {
+            user: req.user._id,
+            destination: dest,
+            checkIn,
+            checkOut,
+            guests,
+            budget,
+            vibes: personalized.prefs.interestLabels,
+            maxDistanceKm,
+            preferredActivities: personalized.prefs.preferredActivities,
+            pace,
+            source: `groq-${getGroqModel()}`,
+            summary: `AI Concierge personalized ${nights.length}-night itinerary for ${dest}.`,
+            pipelineStats: personalized.pipelineStats,
+            days: personalized.days,
+            recommendedListingIds: stays.slice(0, 6).map((s) => s._id),
+            messages: [{ role: "assistant", text: `Generated itinerary for ${dest}.` }],
+          };
+
+          if (isMemoryMode()) {
+            const created = { _id: memoryStore.newRandomId(), ...payload, createdAt: new Date() };
+            memoryStore.getState().travelPlans.unshift(created);
+            savedPlan = { _id: created._id, url: `/planner?planId=${created._id}`, destination: dest };
+          } else {
+            const created = await new TravelPlan(payload).save();
+            savedPlan = { _id: String(created._id), url: `/planner?planId=${created._id}`, destination: dest };
+          }
+          collector.savedPlan = savedPlan;
+        } else {
+          collector.itineraryPreview = { destination: dest, days: personalized.days, pipelineStats: personalized.pipelineStats };
+        }
+
+        return {
+          saved: Boolean(savedPlan),
+          savedPlan,
+          destination: dest,
+          checkIn,
+          checkOut,
+          pace,
+          availableStays: stays.slice(0, 3).map(summarizeListing),
+          pipelineStats: personalized.pipelineStats,
+          days: personalized.days,
+        };
+      }
+
+      case "get_user_trips_and_plans": {
+        if (!req.user) {
+          return {
+            authenticated: false,
+            requiresAuth: true,
+            error: "Authentication required. Please log in to view your bookings and saved itineraries.",
+          };
+        }
+        let bookings = [];
+        let plans = [];
+        if (isMemoryMode()) {
+          const mem = memoryStore.getState();
+          bookings = mem.bookings
+            .filter((b) => b.user && String(b.user) === String(req.user._id))
+            .map((b) => ({
+              _id: b._id,
+              status: b.status,
+              checkIn: b.checkInStr,
+              checkOut: b.checkOutStr,
+              nights: b.nights,
+              totalPrice: b.totalPrice,
+              listingTitle: mem.listings.find((l) => l._id === String(b.listing))?.title || "Stay",
+            }));
+          plans = mem.travelPlans
+            .filter((p) => p.user && String(p.user) === String(req.user._id))
+            .map((p) => ({
+              _id: p._id,
+              destination: p.destination,
+              checkIn: p.checkIn,
+              checkOut: p.checkOut,
+              pace: p.pace,
+              daysCount: (p.days || []).length,
+              days: p.days,
+              url: `/planner?planId=${p._id}`,
+            }));
+        } else {
+          const [bDocs, pDocs] = await Promise.all([
+            Booking.find({ user: req.user._id }).populate("listing", "title location country").sort({ createdAt: -1 }).lean(),
+            TravelPlan.find({ user: req.user._id }).sort({ createdAt: -1 }).lean(),
+          ]);
+          bookings = bDocs.map((b) => ({
+            _id: String(b._id),
+            status: b.status,
+            checkIn: b.checkInStr || toDateStr(b.checkIn),
+            checkOut: b.checkOutStr || toDateStr(b.checkOut),
+            nights: b.nights,
+            totalPrice: b.totalPrice,
+            listingTitle: b.listing ? `${b.listing.title} (${b.listing.location})` : "Stay",
+          }));
+          plans = pDocs.map((p) => ({
+            _id: String(p._id),
+            destination: p.destination,
+            checkIn: p.checkIn,
+            checkOut: p.checkOut,
+            pace: p.pace,
+            daysCount: (p.days || []).length,
+            days: p.days,
+            url: `/planner?planId=${p._id}`,
+          }));
+        }
+        return { authenticated: true, bookings, savedItineraries: plans };
+      }
+
+      case "modify_saved_itinerary": {
+        if (!req.user) {
+          collector.requiresAuthForSave = true;
+          return {
+            updated: false,
+            requiresAuth: true,
+            error: "Authentication required. Please log in to modify your saved itinerary.",
+          };
+        }
+
+        let plan = activePlan;
+        const targetId = args.planId || (plan ? String(plan._id) : null);
+        if (isMemoryMode()) {
+          const plans = memoryStore.getState().travelPlans;
+          plan = targetId
+            ? plans.find((p) => p._id === String(targetId) && String(p.user) === String(req.user._id))
+            : plans.find((p) => String(p.user) === String(req.user._id));
+        } else {
+          plan = targetId
+            ? await TravelPlan.findOne({ _id: targetId, user: req.user._id })
+            : await TravelPlan.findOne({ user: req.user._id }).sort({ createdAt: -1 });
+        }
+
+        if (!plan) {
+          return { updated: false, error: "No saved itinerary found for your account to modify." };
+        }
+
+        const summary = applyItineraryAction(plan, {
+          type: args.action,
+          dayNumber: args.dayNumber,
+          time: args.time,
+          title: args.title,
+          category: args.category,
+          notes: args.notes,
+          titleMatch: args.titleMatch,
+        });
+
+        if (!summary) {
+          return { updated: false, error: "Could not find a matching day or activity to update." };
+        }
+
+        if (!isMemoryMode()) await plan.save();
+        collector.itineraryUpdated = true;
+        collector.actionSummary = summary;
+        collector.savedPlan = { _id: String(plan._id), url: `/planner?planId=${plan._id}`, destination: plan.destination };
+
+        return {
+          updated: true,
+          planId: String(plan._id),
+          actionSummary: summary,
+          days: plan.days,
+        };
+      }
+
+      default:
+        return { error: `Unknown tool "${name}"` };
+    }
+  };
+}
+
+router.get(
+  "/api/chat/status",
+  wrapAsync(async (req, res) => {
+    const base = {
+      provider: "groq",
+      model: getGroqModel(),
+      groqConfigured: hasGroqKey(),
+      authenticated: Boolean(req.user),
+    };
+
+    if (req.query.verify === "1") {
+      try {
+        const health = await verifyGroqModelAccess();
+        return res.json({ ...base, verified: true, health });
+      } catch (err) {
+        const status = err instanceof GroqConciergeError ? err.statusCode : 502;
+        return res.status(status).json({
+          ...base,
+          verified: false,
+          error: err.userMessage || err.message,
+          code: err.code || "GROQ_VERIFY_FAILED",
+        });
+      }
+    }
+
+    res.json(base);
+  })
+);
 
 router.post(
   "/api/chat",
@@ -129,11 +706,6 @@ router.post(
     const {
       message = "",
       history = [],
-      destination: rawDest = "",
-      interests: rawInterests = [],
-      guests = 2,
-      nights = 3,
-      budget = 25000,
       planId = null,
       listingId = null,
     } = req.body || {};
@@ -143,7 +715,7 @@ router.post(
       return res.status(400).json({ error: "Please enter a travel question." });
     }
 
-    // Load user's saved plan only if authenticated & owner
+    // Load saved itinerary strictly for authenticated owner
     let activePlan = null;
     if (planId) {
       if (!req.user) {
@@ -161,171 +733,83 @@ router.post(
       }
     }
 
-    const allListings = await getAllListingsSnapshot();
-
-    // Determine target destination & listing
     let focusedListing = null;
     if (listingId) {
-      focusedListing = allListings.find((l) => String(l._id) === String(listingId)) || null;
-    }
-
-    let destination =
-      String(rawDest || "").trim() ||
-      (activePlan ? activePlan.destination : "") ||
-      (focusedListing ? focusedListing.location : "") ||
-      inferDestinationFromMessage(trimmedMsg, allListings);
-
-    const numNights = Math.max(1, Math.min(14, Number(nights || (activePlan?.days?.length || 3))));
-    const numGuests = Math.max(1, Number(guests || activePlan?.guests || 2));
-
-    // Check real stays & live date availability
-    const dIn = new Date();
-    dIn.setDate(dIn.getDate() + 2);
-    const dOut = new Date();
-    dOut.setDate(dOut.getDate() + 2 + numNights);
-    const checkIn = activePlan ? activePlan.checkIn : toDateStr(dIn);
-    const checkOut = activePlan ? activePlan.checkOut : toDateStr(dOut);
-
-    let stays = [];
-    if (destination) {
-      const rx = new RegExp(escapeRegex(destination), "i");
-      const matches = allListings.filter(
-        (l) =>
-          (rx.test(l.location || "") || rx.test(l.country || "") || rx.test(l.title || "")) &&
-          Number(l.maxGuests || 2) >= numGuests
-      );
-      for (const s of matches.slice(0, 8)) {
-        const ok = await isRangeAvailable(s._id, checkIn, checkOut);
-        if (ok) stays.push(s);
+      if (isMemoryMode()) {
+        const raw = memoryStore.getState().listings.find((l) => l._id === String(listingId));
+        focusedListing = raw ? memoryStore.populateListing(raw) : null;
+      } else {
+        focusedListing = await Listing.findById(listingId).populate("reviews", "rating").lean();
       }
-    } else if (focusedListing) {
-      stays = [focusedListing];
     }
 
-    // Resolve coordinates, fetch OSM places & filter/rank by interests, plus live weather
-    const inferredInterests = inferInterestsFromMessage(
-      trimmedMsg,
-      rawInterests.length ? rawInterests : activePlan?.vibes || []
-    );
-    const prefs = normalizePreferences({
-      destination: destination || "Explore",
-      interests: inferredInterests,
-      budget: Number(budget || activePlan?.budget || 25000),
-      nightsCount: numNights,
-      guests: numGuests,
-      maxDistanceKm: activePlan?.maxDistanceKm || 8,
-    });
-
-    let center = null;
-    if (focusedListing) center = await resolveCoordinates(focusedListing);
-    else if (stays[0]) center = await resolveCoordinates(stays[0]);
-    else if (destination) center = await geocodeLocation(destination);
-
-    let places = [];
-    let weather = null;
-    if (center) {
-      const [nearbyRes, forecast] = await Promise.all([
-        fetchNearbyPlaces(center.lat, center.lng, prefs.maxDistanceMeters),
-        fetchWeatherForecast(center.lat, center.lng),
-      ]);
-      weather = forecast;
-      const rawPlaces = nearbyRes.places || [];
-      const filtered = inferredInterests.length ? filterPlacesByPreferences(rawPlaces, prefs) : rawPlaces;
-      places = rankPlacesByMatch(filtered.length ? filtered : rawPlaces.slice(0, 12), prefs);
-    }
-
-    // Compute grounded estimated trip expenses
-    const avgNightly = stays.length
-      ? Math.round(stays.slice(0, 3).reduce((sum, s) => sum + Number(s.price || 0), 0) / Math.min(3, stays.length))
-      : focusedListing
-      ? Number(focusedListing.price || 4500)
-      : 4500;
-    const baseStay = avgNightly * numNights;
-    const serviceFee = Math.round(baseStay * 0.12);
-    const taxes = Math.round(baseStay * 0.18);
-    const stayTotal = baseStay + serviceFee + taxes;
-    const foodEstimate = numNights * numGuests * 900;
-    const transportEstimate = numNights * 750;
-    const activitiesEstimate = numNights * numGuests * 650;
-    const estimatedTotal = stayTotal + foodEstimate + transportEstimate + activitiesEstimate;
-
-    const expensesEstimate = {
-      nights: numNights,
-      guests: numGuests,
-      avgNightly,
-      stayTotal,
-      foodEstimate,
-      transportEstimate,
-      activitiesEstimate,
-      estimatedTotal,
+    const now = new Date();
+    const pageContext = {
+      todayStr: getTodayStr(),
+      weekdayName: WEEKDAYS[now.getDay()],
+      authenticated: Boolean(req.user),
+      username: req.user ? req.user.username : null,
+      currentListing: focusedListing ? summarizeListing(focusedListing) : null,
+      activePlan: activePlan
+        ? {
+            _id: String(activePlan._id),
+            destination: activePlan.destination,
+            checkIn: activePlan.checkIn,
+            checkOut: activePlan.checkOut,
+            guests: activePlan.guests,
+            budget: activePlan.budget,
+            pace: activePlan.pace,
+            vibes: activePlan.vibes,
+            days: activePlan.days,
+          }
+        : null,
     };
 
-    const result = await runTravelChat({
-      message: trimmedMsg,
-      history,
-      context: {
-        authenticated: Boolean(req.user),
-        destination,
-        interests: prefs.interestLabels,
-        stays,
-        places,
-        weather,
-        expensesEstimate,
-        activePlan,
-      },
-    });
+    const executeTool = createToolExecutor({ req, activePlan, focusedListing });
 
-    let itineraryUpdated = false;
-    let actionSummary = null;
-    let requiresAuthForSave = false;
+    try {
+      const result = await runTravelChat({
+        message: trimmedMsg,
+        history,
+        pageContext,
+        executeTool,
+      });
 
-    if (result.itineraryAction) {
-      if (!req.user || !activePlan) {
-        requiresAuthForSave = true;
-      } else {
-        actionSummary = applyItineraryAction(activePlan, result.itineraryAction);
-        if (actionSummary) {
-          itineraryUpdated = true;
-          activePlan.messages.push({ role: "user", text: trimmedMsg, createdAt: new Date() });
-          activePlan.messages.push({ role: "assistant", text: result.reply, createdAt: new Date() });
-          if (!isMemoryMode()) await activePlan.save();
-        }
+      if (activePlan && req.user) {
+        activePlan.messages.push({ role: "user", text: trimmedMsg, createdAt: new Date() });
+        activePlan.messages.push({ role: "assistant", text: result.reply, createdAt: new Date() });
+        if (!isMemoryMode()) await activePlan.save();
       }
-    } else if (activePlan && req.user) {
-      activePlan.messages.push({ role: "user", text: trimmedMsg, createdAt: new Date() });
-      activePlan.messages.push({ role: "assistant", text: result.reply, createdAt: new Date() });
-      if (!isMemoryMode()) await activePlan.save();
-    }
 
-    res.json({
-      reply: result.reply,
-      provider: result.provider,
-      model: result.model,
-      destination: destination || null,
-      weather,
-      stays: stays.slice(0, 3).map((s) => ({
-        _id: s._id,
-        title: s.title,
-        location: s.location,
-        country: s.country,
-        price: s.price,
-      })),
-      places: places.slice(0, 5).map((p) => ({
-        name: p.name,
-        category: p.category,
-        kind: p.kind,
-        distanceLabel: p.distanceLabel,
-        matchScore: p.matchScore,
-      })),
-      expensesEstimate,
-      itineraryUpdated,
-      actionSummary,
-      updatedPlan: itineraryUpdated ? { _id: activePlan._id, days: activePlan.days } : null,
-      requiresAuthForSave,
-      todayStr: getTodayStr(),
-    });
+      return res.json({
+        reply: result.reply,
+        provider: result.provider,
+        model: result.model,
+        stays: result.stays,
+        places: result.places,
+        weather: result.weather,
+        expensesEstimate: result.expensesEstimate,
+        savedPlan: result.savedPlan,
+        itineraryPreview: result.itineraryPreview,
+        itineraryUpdated: result.itineraryUpdated,
+        actionSummary: result.actionSummary,
+        requiresAuthForSave: result.requiresAuthForSave,
+        toolsUsed: result.toolsUsed,
+      });
+    } catch (err) {
+      if (err instanceof GroqConciergeError) {
+        return res.status(err.statusCode).json({
+          error: err.userMessage,
+          code: err.code,
+          provider: "groq",
+          model: getGroqModel(),
+        });
+      }
+      throw err;
+    }
   })
 );
 
 module.exports = router;
 module.exports.applyItineraryAction = applyItineraryAction;
+module.exports.createToolExecutor = createToolExecutor;

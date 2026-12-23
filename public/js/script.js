@@ -891,28 +891,36 @@
       .replace(/"/g, "&quot;");
   }
 
-  function appendChatBubble(role, text, extraData = null) {
-    if (!chatMessages) return;
+  function appendChatBubble(role, text, extraData = null, isError = false) {
+    if (!chatMessages) return null;
     const div = document.createElement("div");
-    div.className = `wl-chat-msg ${role === "user" ? "user" : "bot"}`;
+    div.className = `wl-chat-msg ${role === "user" ? "user" : isError ? "error" : "bot"}`;
     let html = `<div>${escapeChatHtml(text)}</div>`;
 
-    if (extraData && role === "bot") {
+    if (extraData && role === "bot" && !isError) {
+      // Weather & Attraction pills
       const pills = [];
       if (extraData.weather?.current) {
+        const day0 = extraData.weather.daily?.[0];
+        const rainText = day0 ? ` · ${day0.precipPct}% rain` : "";
         pills.push(
           `<span class="wl-chat-context-pill"><i class="fa-solid fa-cloud-sun me-1"></i>${escapeChatHtml(
-            `${extraData.weather.current.tempC}°C ${extraData.weather.current.condition}`
+            `${extraData.weather.destination ? extraData.weather.destination + ": " : ""}${extraData.weather.current.tempC}°C ${extraData.weather.current.condition}${rainText}`
           )}</span>`
         );
       }
-      (extraData.stays || []).slice(0, 2).forEach((s) => {
+      (extraData.places || []).slice(0, 3).forEach((p) => {
         pills.push(
-          `<a href="/listings/${escapeChatHtml(s._id)}" class="wl-chat-context-pill fw-semibold"><i class="fa-solid fa-house me-1"></i>${escapeChatHtml(
-            s.title
-          )} (&#8377;${Number(s.price || 0).toLocaleString("en-IN")})</a>`
+          `<span class="wl-chat-context-pill"><i class="fa-solid fa-location-dot me-1"></i>${escapeChatHtml(
+            `${p.name} (${p.distanceLabel})`
+          )}</span>`
         );
       });
+      if (extraData.savedPlan?.url) {
+        pills.push(
+          `<a href="${escapeChatHtml(extraData.savedPlan.url)}" class="wl-chat-context-pill text-success fw-semibold"><i class="fa-solid fa-route me-1"></i>Open Saved Itinerary</a>`
+        );
+      }
       if (extraData.itineraryUpdated && extraData.actionSummary) {
         pills.push(
           `<span class="wl-chat-context-pill text-success fw-semibold"><i class="fa-solid fa-check me-1"></i>${escapeChatHtml(
@@ -920,34 +928,87 @@
           )}</span>`
         );
       }
+      if (extraData.requiresAuthForSave) {
+        pills.push(
+          `<a href="/login?redirect=${encodeURIComponent(window.location.pathname + window.location.search)}" class="wl-chat-context-pill fw-semibold text-danger"><i class="fa-solid fa-lock me-1"></i>Log in to save</a>`
+        );
+      }
       if (pills.length) {
         html += `<div class="wl-chat-context-pills">${pills.join("")}</div>`;
+      }
+
+      // Real DB-Backed Stay Cards
+      if (Array.isArray(extraData.stays) && extraData.stays.length) {
+        const stayCards = extraData.stays
+          .slice(0, 3)
+          .map((s) => {
+            const img = escapeChatHtml(
+              s.imageUrl || "https://images.unsplash.com/photo-1625505826533-5c80aca7d157?auto=format&fit=crop&w=600&q=60"
+            );
+            const ratingStr = s.avgRating ? `★ ${s.avgRating}` : "★ New";
+            const quoteStr = s.quote
+              ? ` · Total &#8377;${Number(s.quote.totalPrice || 0).toLocaleString("en-IN")} (${s.quote.nights}n incl. tax)`
+              : "";
+            const availBadge =
+              s.availableForDates === true
+                ? `<span class="text-success fw-semibold"> · Available</span>`
+                : "";
+            return `
+              <a href="/listings/${escapeChatHtml(s._id)}" class="wl-chat-stay-card">
+                <img src="${img}" alt="${escapeChatHtml(s.title)}" class="wl-chat-stay-thumb" />
+                <div class="min-w-0 flex-grow-1">
+                  <div class="fw-semibold text-truncate" style="font-size:0.78rem;">${escapeChatHtml(s.title)}</div>
+                  <div class="text-muted text-truncate" style="font-size:0.7rem;">
+                    ${escapeChatHtml(s.location)}${s.country ? `, ${escapeChatHtml(s.country)}` : ""} &middot; ${ratingStr}
+                  </div>
+                  <div style="font-size:0.72rem;">
+                    <strong>&#8377;${Number(s.price || 0).toLocaleString("en-IN")}</strong>/night${availBadge}${quoteStr}
+                  </div>
+                </div>
+              </a>`;
+          })
+          .join("");
+        html += `<div class="wl-chat-stays-grid">${stayCards}</div>`;
+      }
+
+      // Expense Estimate Card
+      if (extraData.expensesEstimate) {
+        const ex = extraData.expensesEstimate;
+        html += `
+          <div class="wl-chat-expense-box">
+            <div class="d-flex justify-content-between"><span>Stay (${ex.nights}n incl. 12% fee + 18% GST)</span><strong>&#8377;${Number(ex.stayTotal || 0).toLocaleString("en-IN")}</strong></div>
+            <div class="d-flex justify-content-between text-muted"><span>Est. Food, Transport &amp; Activities</span><span>&#8377;${Number((ex.foodEstimate || 0) + (ex.transportEstimate || 0) + (ex.activitiesEstimate || 0)).toLocaleString("en-IN")}</span></div>
+            <div class="d-flex justify-content-between border-top mt-1 pt-1 fw-bold"><span>Estimated Total</span><span>&#8377;${Number(ex.estimatedTotal || 0).toLocaleString("en-IN")}</span></div>
+          </div>`;
       }
     }
 
     div.innerHTML = html;
     chatMessages.appendChild(div);
     chatMessages.scrollTop = chatMessages.scrollHeight;
+    return div;
   }
 
+  let chatInFlight = false;
   async function sendTravelChat(promptText) {
+    if (chatInFlight) return;
     const trimmed = String(promptText || "").trim();
     if (!trimmed) return;
+    chatInFlight = true;
+
     appendChatBubble("user", trimmed);
     chatHistory.push({ role: "user", text: trimmed });
     if (chatInput) chatInput.value = "";
+    const loadingBubble = appendChatBubble("bot", "Checking live Wanderlust listings, weather & places...");
 
     const activePlanEl = document.querySelector("[data-active-plan-id]");
     const bookingCalcEl = document.getElementById("bookingCalculator");
-    const checkedInterests = Array.from(document.querySelectorAll('input[name="interests"]:checked')).map((el) => el.value);
 
     const payload = {
       message: trimmed,
-      history: chatHistory.slice(-6),
+      history: chatHistory.slice(-8),
       planId: activePlanEl ? activePlanEl.dataset.activePlanId : null,
-      destination: activePlanEl ? activePlanEl.dataset.activeDestination : "",
       listingId: bookingCalcEl ? bookingCalcEl.dataset.listingId : null,
-      interests: checkedInterests,
     };
 
     try {
@@ -957,27 +1018,33 @@
         body: JSON.stringify(payload),
       });
       const data = await res.json();
+      if (loadingBubble) loadingBubble.remove();
+
       if (!res.ok) {
-        appendChatBubble("bot", data.error || "Unable to respond right now.");
+        appendChatBubble("bot", data.error || "Unable to complete Groq AI request.", null, true);
+        if (chatProvider && data.code) {
+          chatProvider.textContent =
+            data.code === "GROQ_NOT_CONFIGURED"
+              ? "Config needed: Set GROQ_API_KEY"
+              : `Groq status: ${data.code}`;
+        }
         return;
       }
-      if (chatProvider && data.provider) {
-        chatProvider.textContent =
-          data.provider === "groq"
-            ? `Groq AI (${data.model}) · Live Stays & OSM`
-            : "Grounded Assistant · Live Stays & OSM";
+
+      if (chatProvider && data.model) {
+        chatProvider.textContent = `Groq (${data.model}) · Live Stays, OSM & Weather`;
       }
-      const replyText = data.requiresAuthForSave
-        ? `${data.reply}\n\n(Log in to save itinerary changes.)`
-        : data.reply;
-      appendChatBubble("bot", replyText, data);
+      appendChatBubble("bot", data.reply, data, false);
       chatHistory.push({ role: "assistant", text: data.reply });
 
       if (data.itineraryUpdated && activePlanEl) {
         setTimeout(() => navigateTo(window.location.href, false), 700);
       }
     } catch {
-      appendChatBubble("bot", "Connection error while contacting Travel Concierge.");
+      if (loadingBubble) loadingBubble.remove();
+      appendChatBubble("bot", "Network error while contacting Travel Concierge.", null, true);
+    } finally {
+      chatInFlight = false;
     }
   }
 

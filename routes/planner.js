@@ -9,26 +9,16 @@ const { setFlash, isMemoryMode, isLoggedIn, requireAuthApi } = require("../utils
 const memoryStore = require("../utils/memoryStore.js");
 const { toDateStr, getTodayStr, enumerateNights } = require("../utils/dates.js");
 const { isRangeAvailable } = require("../utils/availability.js");
+const { geocodeLocation, resolveCoordinates } = require("../utils/places.js");
+const { INTEREST_OPTIONS, generatePersonalizedItinerary } = require("../utils/itinerary.js");
 const {
-  geocodeLocation,
-  resolveCoordinates,
-  fetchNearbyPlaces,
-  fetchWeatherForecast,
-} = require("../utils/places.js");
-const {
-  INTEREST_OPTIONS,
-  generatePersonalizedItinerary,
-  filterPlacesByPreferences,
-  rankPlacesByMatch,
-  normalizePreferences,
-} = require("../utils/itinerary.js");
-const {
+  GroqConciergeError,
   hasGroqKey,
   getGroqModel,
   enhanceItinerarySummaryWithGroq,
   runTravelChat,
 } = require("../utils/groq.js");
-const { applyItineraryAction } = require("./chat.js");
+const { createToolExecutor } = require("./chat.js");
 
 function ownsPlan(plan, req) {
   if (!plan || !req.user) return false;
@@ -281,70 +271,48 @@ router.post(
       : await TravelPlan.findById(id);
     if (!ownsPlan(plan, req)) throw new ExpressError(403, "Unauthorized");
 
-    const stays = await findAvailableListingsForTrip({
-      destination: plan.destination,
-      checkIn: plan.checkIn,
-      checkOut: plan.checkOut,
-      guests: plan.guests || 2,
-      budget: plan.budget || 20000,
-      nightsCount: Math.max(1, (plan.days || []).length),
-    });
-
-    const center = stays[0] ? await resolveCoordinates(stays[0]) : await geocodeLocation(plan.destination);
-    let places = [];
-    let weather = null;
-    if (center) {
-      const prefs = normalizePreferences({
+    const now = new Date();
+    const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    const pageContext = {
+      todayStr: getTodayStr(),
+      weekdayName: weekdays[now.getDay()],
+      authenticated: true,
+      username: req.user.username,
+      currentListing: null,
+      activePlan: {
+        _id: String(plan._id),
         destination: plan.destination,
-        interests: plan.vibes || [],
+        checkIn: plan.checkIn,
+        checkOut: plan.checkOut,
+        guests: plan.guests,
         budget: plan.budget,
-        nightsCount: Math.max(1, (plan.days || []).length),
-        maxDistanceKm: plan.maxDistanceKm || 8,
-      });
-      const [nearbyRes, forecast] = await Promise.all([
-        fetchNearbyPlaces(center.lat, center.lng, prefs.maxDistanceMeters),
-        fetchWeatherForecast(center.lat, center.lng),
-      ]);
-      weather = forecast;
-      const filtered = filterPlacesByPreferences(nearbyRes.places || [], prefs);
-      places = rankPlacesByMatch(filtered.length ? filtered : (nearbyRes.places || []).slice(0, 10), prefs);
-    }
-
-    const nights = Math.max(1, (plan.days || []).length);
-    const avgNightly = stays[0] ? Number(stays[0].price || 0) : 4500;
-    const baseStay = avgNightly * nights;
-    const stayTotal = baseStay + Math.round(baseStay * 0.12) + Math.round(baseStay * 0.18);
-    const expensesEstimate = {
-      nights,
-      guests: plan.guests || 2,
-      avgNightly,
-      stayTotal,
-      foodEstimate: nights * (plan.guests || 2) * 900,
-      transportEstimate: nights * 750,
-      activitiesEstimate: nights * (plan.guests || 2) * 650,
-      estimatedTotal: stayTotal + nights * (plan.guests || 2) * 1550 + nights * 750,
+        pace: plan.pace,
+        vibes: plan.vibes,
+        days: plan.days,
+      },
     };
 
-    const result = await runTravelChat({
-      message,
-      history: (plan.messages || []).slice(-6),
-      context: {
-        authenticated: true,
-        destination: plan.destination,
-        interests: plan.vibes || [],
-        stays,
-        places,
-        weather,
-        expensesEstimate,
-        activePlan: plan,
-      },
-    });
+    const executeTool = createToolExecutor({ req, activePlan: plan, focusedListing: null });
 
-    if (result.itineraryAction) {
-      const changed = applyItineraryAction(plan, result.itineraryAction);
-      if (changed) {
-        setFlash(res, "success", changed);
-      }
+    let result;
+    try {
+      result = await runTravelChat({
+        message,
+        history: (plan.messages || []).slice(-6),
+        pageContext,
+        executeTool,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof GroqConciergeError
+          ? err.userMessage
+          : "Unable to reach Groq AI right now. Please try again.";
+      setFlash(res, "error", msg);
+      return res.redirect(`/planner?planId=${id}`);
+    }
+
+    if (result.itineraryUpdated && result.actionSummary) {
+      setFlash(res, "success", result.actionSummary);
     }
 
     plan.messages.push({ role: "user", text: message, createdAt: new Date() });

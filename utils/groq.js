@@ -1,305 +1,506 @@
-const { formatDistance } = require("./places.js");
+const Groq = require("groq-sdk");
 
-const GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
+const DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile";
+let missingKeyWarned = false;
+
+class GroqConciergeError extends Error {
+  constructor(statusCode, code, userMessage, detail = "") {
+    super(userMessage);
+    this.name = "GroqConciergeError";
+    this.statusCode = statusCode;
+    this.code = code;
+    this.userMessage = userMessage;
+    this.detail = detail;
+  }
+}
+
+function getApiKey() {
+  return (process.env.GROQ_API_KEY || "").trim();
+}
 
 function hasGroqKey() {
-  return Boolean(process.env.GROQ_API_KEY && process.env.GROQ_API_KEY.trim());
+  return Boolean(getApiKey());
 }
 
 function getGroqModel() {
-  return (process.env.GROQ_MODEL || "llama-3.3-70b-versatile").trim();
+  return (process.env.GROQ_MODEL || DEFAULT_GROQ_MODEL).trim();
 }
 
-async function callGroqChat({ messages, temperature = 0.35, maxTokens = 900, jsonMode = false }) {
-  const apiKey = (process.env.GROQ_API_KEY || "").trim();
-  if (!apiKey) return null;
+function createGroqClient() {
+  const apiKey = getApiKey();
+  if (!apiKey) {
+    if (!missingKeyWarned && process.env.NODE_ENV !== "test") {
+      missingKeyWarned = true;
+      console.warn(
+        `[Wanderlust AI Concierge] GROQ_API_KEY is not configured. Add GROQ_API_KEY to your .env file or hosting Environment Variables to activate Groq (${getGroqModel()}).`
+      );
+    }
+    throw new GroqConciergeError(
+      503,
+      "GROQ_NOT_CONFIGURED",
+      "Wanderlust AI Concierge requires a Groq API key. Add GROQ_API_KEY to your server environment (.env or Vercel Environment Variables) and retry."
+    );
+  }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
+  return new Groq({
+    apiKey,
+    timeout: 20000,
+    maxRetries: 1,
+  });
+}
 
-  try {
-    const body = {
-      model: getGroqModel(),
-      messages,
-      temperature,
-      max_tokens: maxTokens,
-      ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
-    };
+function mapGroqSdkError(err) {
+  if (err instanceof GroqConciergeError) return err;
 
-    const res = await fetch(GROQ_ENDPOINT, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
+  if (err instanceof Groq.AuthenticationError || err instanceof Groq.PermissionDeniedError) {
+    console.error("[Groq Auth Error]", err.status, err.message);
+    return new GroqConciergeError(
+      502,
+      "GROQ_AUTH_ERROR",
+      "Groq API authentication failed on the server. Please verify GROQ_API_KEY."
+    );
+  }
+  if (err instanceof Groq.RateLimitError) {
+    console.warn("[Groq Rate Limit]", err.status, err.message);
+    return new GroqConciergeError(
+      429,
+      "GROQ_RATE_LIMIT",
+      "AI Concierge is temporarily rate-limited by Groq. Please wait a few seconds and ask again."
+    );
+  }
+  if (err instanceof Groq.NotFoundError || err instanceof Groq.BadRequestError) {
+    console.error("[Groq Model/Request Error]", err.status, err.message);
+    return new GroqConciergeError(
+      502,
+      "GROQ_MODEL_OR_REQUEST_ERROR",
+      `Groq rejected the request for model "${getGroqModel()}". Please verify GROQ_MODEL is supported for your account.`,
+      err.message
+    );
+  }
+  if (err instanceof Groq.APIConnectionTimeoutError || err?.name === "AbortError") {
+    console.error("[Groq Timeout]", err.message);
+    return new GroqConciergeError(
+      504,
+      "GROQ_TIMEOUT",
+      "The AI service took too long to respond. Please try your question again."
+    );
+  }
+  if (err instanceof Groq.APIConnectionError || err instanceof Groq.APIError) {
+    console.error("[Groq API Error]", err.status, err.message);
+    return new GroqConciergeError(
+      502,
+      "GROQ_API_ERROR",
+      "Unable to reach Groq AI right now. Please try again shortly.",
+      err.message
+    );
+  }
+
+  console.error("[Groq Unexpected Error]", err);
+  return new GroqConciergeError(
+    502,
+    "GROQ_UNKNOWN_ERROR",
+    "Something went wrong while generating your AI response. Please try again."
+  );
+}
+
+const CONCIERGE_TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "search_listings",
+      description:
+        "Search Wanderlust's real MongoDB accommodation listings by destination, category, budget/price range, guest capacity, and optional check-in/checkout dates (verifies live per-night Inventory availability).",
+      parameters: {
+        type: "object",
+        properties: {
+          destination: {
+            type: "string",
+            description: "City, region, or country (e.g. 'Malibu', 'Florence', 'Tokyo', 'Goa'). Leave empty to browse all top stays.",
+          },
+          category: {
+            type: "string",
+            enum: [
+              "Trending",
+              "Beachfront",
+              "Rooms",
+              "Iconic Cities",
+              "Mountains",
+              "Amazing Pools",
+              "Castles",
+              "Camping",
+              "Farms",
+              "Arctic",
+              "Domes",
+              "Boats",
+            ],
+            description: "Stay category filter if user asks for beach/resort, room, mountain/cabin, city/loft, villa/castle, pool, camping, etc.",
+          },
+          minPrice: { type: "number", description: "Minimum nightly rate in INR (₹)." },
+          maxPrice: { type: "number", description: "Maximum nightly rate in INR (₹)." },
+          guests: { type: "number", description: "Minimum guest capacity required." },
+          checkIn: { type: "string", description: "Check-in date YYYY-MM-DD (must be today or future)." },
+          checkOut: { type: "string", description: "Exclusive checkout date YYYY-MM-DD (must be after checkIn)." },
+          sortBy: {
+            type: "string",
+            enum: ["relevance", "price_asc", "price_desc", "rating_desc"],
+            description: "Use 'price_asc' for budget stays or 'rating_desc' for top-rated recommendations.",
+          },
+        },
       },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "check_listing_availability",
+      description:
+        "Check live per-night Inventory availability and calculate exact accommodation pricing (base + 12% service fee + 18% GST) for a specific Wanderlust listing ID and date range.",
+      parameters: {
+        type: "object",
+        properties: {
+          listingId: { type: "string", description: "The 24-char listing ID." },
+          checkIn: { type: "string", description: "Check-in date YYYY-MM-DD." },
+          checkOut: { type: "string", description: "Exclusive checkout date YYYY-MM-DD." },
+          guests: { type: "number", description: "Guest count." },
+        },
+        required: ["listingId", "checkIn", "checkOut"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_nearby_places",
+      description:
+        "Fetch grounded nearby tourist attractions, restaurants, transit, and essentials from OpenStreetMap Overpass API and Wikipedia Geosearch around a destination or listing.",
+      parameters: {
+        type: "object",
+        properties: {
+          destination: { type: "string", description: "City or location name." },
+          listingId: { type: "string", description: "Optional Wanderlust listing ID." },
+          interests: {
+            type: "array",
+            items: { type: "string" },
+            description: "Interest IDs or labels (adventure, historical, beaches, shopping, food, spiritual).",
+          },
+          maxDistanceKm: { type: "number", description: "Search radius in km (1 to 15)." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_weather",
+      description:
+        "Fetch live Open-Meteo current weather and 7-day forecast (temperature, condition, wind, rain probability) for any destination or Wanderlust listing.",
+      parameters: {
+        type: "object",
+        properties: {
+          destination: { type: "string", description: "City or destination name." },
+          listingId: { type: "string", description: "Optional listing ID." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "estimate_trip_expenses",
+      description:
+        "Calculate accommodation charges from actual Wanderlust listing prices (with 12% service fee and 18% GST) alongside clearly labelled food, transport, and activity cost estimates.",
+      parameters: {
+        type: "object",
+        properties: {
+          destination: { type: "string" },
+          listingId: { type: "string" },
+          nights: { type: "number" },
+          guests: { type: "number" },
+          budgetTier: { type: "string", enum: ["budget", "moderate", "luxury"] },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "generate_itinerary",
+      description:
+        "Run Wanderlust's personalized OSM itinerary pipeline (filter -> rank -> nearest-neighbor route optimize) paired with date-checked available stays. Can save when save=true for logged-in users.",
+      parameters: {
+        type: "object",
+        properties: {
+          destination: { type: "string", description: "Trip destination." },
+          checkIn: { type: "string", description: "Check-in YYYY-MM-DD." },
+          checkOut: { type: "string", description: "Checkout YYYY-MM-DD." },
+          nights: { type: "number", description: "Number of days/nights if exact dates weren't provided (default 3)." },
+          guests: { type: "number" },
+          budget: { type: "number", description: "Total budget in INR." },
+          pace: { type: "string", enum: ["Relaxed", "Moderate", "Packed"] },
+          interests: {
+            type: "array",
+            items: { type: "string" },
+            description: "Interests: adventure, historical, beaches, shopping, food, spiritual.",
+          },
+          preferredActivities: { type: "string" },
+          maxDistanceKm: { type: "number" },
+          save: { type: "boolean", description: "Set true to save to user's account (requires login)." },
+        },
+        required: ["destination"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_user_trips_and_plans",
+      description:
+        "Retrieve the logged-in user's real Wanderlust bookings (upcoming, previous, cancelled) and saved itineraries.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "modify_saved_itinerary",
+      description:
+        "Add or remove an activity on a logged-in user's saved TravelPlan itinerary.",
+      parameters: {
+        type: "object",
+        properties: {
+          planId: { type: "string", description: "Saved TravelPlan ID (optional if activePlan is loaded)." },
+          action: { type: "string", enum: ["add_item", "remove_item"] },
+          dayNumber: { type: "number", description: "1-based day number." },
+          time: { type: "string", description: "24h or HH:MM time slot, e.g. '16:30'." },
+          title: { type: "string", description: "Activity title for add_item." },
+          category: { type: "string", description: "Category label." },
+          notes: { type: "string", description: "Short note." },
+          titleMatch: { type: "string", description: "Title substring to match for remove_item." },
+        },
+        required: ["action"],
+      },
+    },
+  },
+];
 
-    if (!res.ok) {
-      return null;
-    }
-
-    const data = await res.json();
-    const content = data?.choices?.[0]?.message?.content;
-    if (!content) return null;
-
-    if (jsonMode) {
-      try {
-        return JSON.parse(content);
-      } catch {
-        return null;
-      }
-    }
-    return String(content).trim();
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
+async function verifyGroqModelAccess() {
+  const client = createGroqClient();
+  const modelId = getGroqModel();
+  try {
+    const list = await client.models.list();
+    const models = (list?.data || []).map((m) => m.id);
+    return {
+      ok: true,
+      configuredModel: modelId,
+      supported: models.includes(modelId),
+      availableModelsCount: models.length,
+    };
+  } catch (err) {
+    throw mapGroqSdkError(err);
   }
 }
 
 async function enhanceItinerarySummaryWithGroq({ destination, days, stays, weather, prefs }) {
-  if (!hasGroqKey()) return null;
+  if (!hasGroqKey()) {
+    console.info("[Wanderlust Planner] GROQ_API_KEY not configured; using deterministic personalized itinerary summary.");
+    return null;
+  }
 
-  const compactDays = days.map((d) => ({
-    day: d.day,
-    date: d.date,
-    routeDistanceKm: d.routeDistanceKm,
-    stops: (d.items || []).map((i) => ({ title: i.title, category: i.category, time: i.time })),
-  }));
+  let client;
+  try {
+    client = createGroqClient();
+    const compactDays = days.map((d) => ({
+      day: d.day,
+      date: d.date,
+      routeDistanceKm: d.routeDistanceKm,
+      stops: (d.items || []).map((i) => ({ title: i.title, category: i.category, time: i.time })),
+    }));
 
-  const prompt = {
-    destination,
-    interests: prefs.interestLabels,
-    pace: prefs.pace,
-    budgetInr: prefs.totalBudget,
-    weather: weather?.current || null,
-    availableStaysCount: stays.length,
-    leadStay: stays[0] ? { title: stays[0].title, pricePerNightInr: stays[0].price } : null,
-    days: compactDays,
-  };
+    const completion = await client.chat.completions.create({
+      model: getGroqModel(),
+      temperature: 0.3,
+      max_tokens: 450,
+      response_format: { type: "json_object" },
+      messages: [
+        {
+          role: "system",
+          content:
+            'You are Wanderlust AI Travel Planner. Given route-optimized stops from OpenStreetMap and available stays, return JSON: {"summary": "<2 concise sentences highlighting matched interests, route distance, and stay/weather fit>", "dayThemes": ["<short theme per day>"]}. Never invent new venues.',
+        },
+        {
+          role: "user",
+          content: JSON.stringify({
+            destination,
+            interests: prefs.interestLabels,
+            pace: prefs.pace,
+            budgetInr: prefs.totalBudget,
+            weather: weather?.current || null,
+            availableStaysCount: stays.length,
+            leadStay: stays[0] ? { title: stays[0].title, pricePerNightInr: stays[0].price } : null,
+            days: compactDays,
+          }),
+        },
+      ],
+    });
 
-  const parsed = await callGroqChat({
-    jsonMode: true,
-    maxTokens: 450,
-    messages: [
-      {
-        role: "system",
-        content:
-          'You are Wanderlust AI Travel Planner. Given route-optimized stops from OpenStreetMap and available stays, write JSON: {"summary": "<2 concise sentences highlighting matched interests, route optimization, and stay/weather fit>", "dayThemes": ["<short theme per day>"]}. Never invent new venues.',
-      },
-      { role: "user", content: JSON.stringify(prompt) },
-    ],
-  });
+    const content = completion?.choices?.[0]?.message?.content;
+    if (!content) return null;
+    const parsed = JSON.parse(content);
+    if (!parsed || typeof parsed.summary !== "string") return null;
 
-  if (!parsed || typeof parsed.summary !== "string") return null;
-  return {
-    source: "groq-personalized",
-    summary: parsed.summary.trim(),
-    dayThemes: Array.isArray(parsed.dayThemes) ? parsed.dayThemes : [],
-  };
+    return {
+      source: `groq-${getGroqModel()}`,
+      summary: parsed.summary.trim(),
+      dayThemes: Array.isArray(parsed.dayThemes) ? parsed.dayThemes : [],
+    };
+  } catch (err) {
+    const mapped = mapGroqSdkError(err);
+    console.warn("[Wanderlust Planner Groq Warning]", mapped.code, mapped.userMessage);
+    return null;
+  }
 }
 
-function buildGroundedChatFallback({ message, context }) {
-  const q = message.toLowerCase();
-  const { destination, stays = [], places = [], weather, expensesEstimate, activePlan, authenticated } = context;
-  const parts = [];
+async function runTravelChat({ message, history = [], pageContext = {}, executeTool }) {
+  const client = createGroqClient();
+  const model = getGroqModel();
 
-  // Itinerary modification detection when user explicitly requests edits
-  let itineraryAction = null;
-  if (activePlan) {
-    const addMatch = message.match(/add\s+(.+?)(?:\s+to\s+day\s*(\d+))?$/i);
-    const removeMatch = message.match(/(?:remove|delete)\s+(.+?)(?:\s+from\s+day\s*(\d+))?$/i);
-    if (addMatch) {
-      const title = addMatch[1].replace(/^["']|["']$/g, "").trim();
-      const dayNumber = Number(addMatch[2] || 1);
-      if (title.length >= 2) {
-        itineraryAction = {
-          type: "add_item",
-          dayNumber,
-          time: "16:30",
-          title,
-          category: "Activity",
-          notes: "Added via Travel Chatbot",
+  const systemPrompt = `You are Wanderlust AI Concierge, a warm, precise, helpful hospitality and travel assistant for Wanderlust (a vacation-stay and travel-planning platform).
+
+Today's date on server: ${pageContext.todayStr} (${pageContext.weekdayName}).
+Auth status: ${pageContext.authenticated ? `Logged in as @${pageContext.username}` : "Guest (not logged in)"}.
+${pageContext.currentListing ? `User is currently viewing listing: ${JSON.stringify(pageContext.currentListing)}` : ""}
+${pageContext.activePlan ? `User has active itinerary open: ${JSON.stringify(pageContext.activePlan)}` : ""}
+
+CRITICAL GROUNDING RULES:
+1. NEVER invent property titles, nightly prices, ratings, availability, or addresses. ALWAYS call search_listings or check_listing_availability to inspect actual Wanderlust database records.
+2. When the user wants to book a room or stay recommendations:
+   - Always call search_listings first (pass any destination, category, maxPrice, guests, or dates they mentioned; or call without destination so you see top real stays across Wanderlust).
+   - If destination, check-in/checkout dates, guest count, or budget are missing, share helpful initial options/locations if relevant AND naturally ask follow-up questions for the missing details (e.g., destination, check-in & checkout dates, guests, approximate budget).
+   - If checkIn & checkOut are provided, ONLY recommend stays where availableForDates is true! Include real prices in INR (₹), ratings, location, and clickable Wanderlust links (/listings/<id>).
+   - If no properties in the database match the user's exact request (e.g., an unlisted city or overly tight price/guests filter), state honestly that no matching Wanderlust listing was found right now and suggest relaxing filters or trying available destinations returned by the tool.
+3. For weather, attractions, expenses, and itineraries:
+   - Call get_weather (Open-Meteo), get_nearby_places (OpenStreetMap + Wikipedia), estimate_trip_expenses, or generate_itinerary.
+   - Resolve relative dates like "next weekend" or "tomorrow" using Today's date (${pageContext.todayStr}).
+   - In expense answers, clearly separate confirmed/quoted Accommodation (base stay + 12% service fee + 18% GST) from Estimated Food, Transport, and Activities.
+   - If user asks to modify or save an itinerary while logged out, inform them clearly that they need to log in first (without claiming it was saved).
+4. Keep replies clear, conversational, well-structured, and concise.`;
+
+  const priorMessages = (Array.isArray(history) ? history : [])
+    .slice(-8)
+    .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.text === "string" && m.text.trim())
+    .map((m) => ({
+      role: m.role,
+      content: m.text.trim().slice(0, 1200),
+    }));
+
+  const messages = [
+    { role: "system", content: systemPrompt },
+    ...priorMessages,
+    { role: "user", content: message },
+  ];
+
+  const collector = {
+    stays: [],
+    places: [],
+    weather: null,
+    expensesEstimate: null,
+    itineraryPreview: null,
+    savedPlan: null,
+    itineraryUpdated: false,
+    actionSummary: null,
+    requiresAuthForSave: false,
+    toolsUsed: [],
+  };
+
+  try {
+    for (let round = 0; round < 4; round++) {
+      const response = await client.chat.completions.create({
+        model,
+        messages,
+        tools: CONCIERGE_TOOLS,
+        tool_choice: "auto",
+        temperature: 0.35,
+        max_tokens: 1100,
+      });
+
+      const choice = response?.choices?.[0];
+      const msg = choice?.message;
+      if (!msg) {
+        throw new GroqConciergeError(502, "GROQ_EMPTY_RESPONSE", "Received an empty response from Groq AI.");
+      }
+
+      const toolCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+      if (toolCalls.length === 0) {
+        const text = (msg.content || "").trim();
+        if (!text) {
+          throw new GroqConciergeError(502, "GROQ_EMPTY_RESPONSE", "Groq returned an empty reply.");
+        }
+        return {
+          reply: text,
+          provider: "groq",
+          model,
+          ...collector,
         };
       }
-    } else if (removeMatch) {
-      itineraryAction = {
-        type: "remove_item",
-        dayNumber: removeMatch[2] ? Number(removeMatch[2]) : null,
-        titleMatch: removeMatch[1].replace(/^["']|["']$/g, "").trim(),
-      };
-    }
-  }
 
-  if (itineraryAction) {
-    if (!authenticated) {
-      parts.push("Please log in so I can modify and save changes to your itinerary.");
-      return { reply: parts.join(" "), itineraryAction: null, provider: "grounded-travel-assistant", model: "live-travel-apis" };
-    }
-    if (itineraryAction.type === "add_item") {
-      parts.push(`Added "${itineraryAction.title}" to Day ${itineraryAction.dayNumber} of your ${activePlan.destination} itinerary.`);
-      return { reply: parts.join(" "), itineraryAction, provider: "grounded-travel-assistant", model: "live-travel-apis" };
-    }
-    if (itineraryAction.type === "remove_item") {
-      parts.push(`Updated your ${activePlan.destination} itinerary to remove items matching "${itineraryAction.titleMatch}".`);
-      return { reply: parts.join(" "), itineraryAction, provider: "grounded-travel-assistant", model: "live-travel-apis" };
-    }
-  }
+      messages.push({
+        role: "assistant",
+        content: msg.content || "",
+        tool_calls: toolCalls,
+      });
 
-  if (/cost|expense|budget|price|spend|estimate|how much/.test(q) && expensesEstimate) {
-    parts.push(
-      `Estimated ${expensesEstimate.nights}-night trip budget${destination ? ` for ${destination}` : ""}: Stay ₹${expensesEstimate.stayTotal.toLocaleString("en-IN")} (incl. 12% fee & 18% GST), Food ~₹${expensesEstimate.foodEstimate.toLocaleString("en-IN")}, Local Transport ~₹${expensesEstimate.transportEstimate.toLocaleString("en-IN")}, Activities ~₹${expensesEstimate.activitiesEstimate.toLocaleString("en-IN")} → Total ~₹${expensesEstimate.estimatedTotal.toLocaleString("en-IN")}.`
-    );
-  }
-
-  if (/weather|rain|temp|climate|forecast/.test(q) && weather?.current) {
-    const today = weather.daily?.[0];
-    parts.push(
-      `Live weather${destination ? ` in ${destination}` : ""}: ${weather.current.tempC}°C (${weather.current.condition}, wind ${weather.current.windKmh} km/h).` +
-        (today ? ` Forecast range ${today.minC}°C–${today.maxC}°C with ${today.precipPct}% rain probability.` : "")
-    );
-  }
-
-  if (/stay|hotel|villa|room|book|accommodation|resort/.test(q) || (!parts.length && stays.length && !/place|attract|visit|food|eat|do|tim/.test(q))) {
-    if (stays.length) {
-      const top = stays.slice(0, 3).map(
-        (s) => `"${s.title}" in ${s.location} (₹${Number(s.price || 0).toLocaleString("en-IN")}/night, up to ${s.maxGuests || 2} guests)`
-      );
-      parts.push(`Available Wanderlust stays${destination ? ` near ${destination}` : ""}: ${top.join("; ")}.`);
-    } else if (destination) {
-      parts.push(`I didn't find an exact Wanderlust stay match in "${destination}" right now — try browsing all stays or adjusting your dates.`);
-    }
-  }
-
-  if (/place|attract|visit|sight|trek|beach|temple|shop|night|food|eat|cafe|restaurant|do|activity|tim|route/.test(q) || !parts.length) {
-    if (places.length) {
-      const topPlaces = places.slice(0, 4).map(
-        (p) => `${p.name} (${p.kind}, ${p.distanceLabel || formatDistance(p.distanceMeters || 0)}, best in ${p.bestTimeSlot || "daytime"})`
-      );
-      parts.push(`Top grounded spots${destination ? ` around ${destination}` : ""} from OpenStreetMap: ${topPlaces.join("; ")}.`);
-    } else if (stays.length) {
-      parts.push(`Top available stay: "${stays[0].title}" in ${stays[0].location}, ${stays[0].country} at ₹${Number(stays[0].price || 0).toLocaleString("en-IN")}/night.`);
-    }
-  }
-
-  if (weather?.current && !/weather|rain|temp/.test(q) && parts.length) {
-    parts.push(`Weather right now is ${weather.current.tempC}°C (${weather.current.condition}).`);
-  }
-
-  if (!parts.length) {
-    parts.push(
-      "Ask me about destinations, available Wanderlust stays, OpenStreetMap attractions & best visiting times, live weather, estimated travel costs, or ask me to update a saved itinerary!"
-    );
-  }
-
-  return {
-    reply: parts.join(" "),
-    itineraryAction: null,
-    provider: "grounded-travel-assistant",
-    model: "live-travel-apis",
-  };
-}
-
-async function runTravelChat({ message, history = [], context }) {
-  if (!hasGroqKey()) {
-    return buildGroundedChatFallback({ message, context });
-  }
-
-  const systemPrompt = `You are Wanderlust AI Travel Concierge. Help travelers discover destinations, suggest real available hotels/stays and tourist attractions, recommend places matching user interests, answer questions about estimated expenses and visiting timings, and help modify existing itineraries.
-
-Strict grounding rules:
-- Use ONLY the live stays, OpenStreetMap/Wikipedia places, Open-Meteo weather, and server expense estimates supplied in LIVE_CONTEXT. Never invent fake hotels, prices, or venues.
-- If live stays/places for the asked destination aren't in context, give honest general travel advice for timings/etiquette while clearly stating live local listing/API availability.
-- If the user asks to add/remove/modify an item in their activePlan AND context.authenticated is true, return an "itineraryAction" object. If context.authenticated is false and they ask to save/modify an itinerary, remind them to log in first and set itineraryAction to null.
-
-Always reply with valid JSON matching:
-{
-  "reply": "<concise helpful answer with real prices in INR (₹) and distances>",
-  "itineraryAction": null | {
-    "type": "add_item",
-    "dayNumber": 1,
-    "time": "16:30",
-    "title": "<stop title>",
-    "category": "<category>",
-    "notes": "<short note>"
-  } | {
-    "type": "remove_item",
-    "dayNumber": null,
-    "titleMatch": "<name substring to remove>"
-  }
-}`;
-
-  const compactContext = {
-    authenticated: context.authenticated,
-    destination: context.destination || null,
-    interests: context.interests || [],
-    availableStays: (context.stays || []).slice(0, 5).map((s) => ({
-      id: String(s._id),
-      title: s.title,
-      location: `${s.location}, ${s.country}`,
-      pricePerNightInr: s.price,
-      maxGuests: s.maxGuests || 2,
-    })),
-    osmPlaces: (context.places || []).slice(0, 12).map((p) => ({
-      name: p.name,
-      category: p.category,
-      kind: p.kind,
-      interests: p.matchedInterests || p.interests,
-      distance: p.distanceLabel,
-      bestTimeSlot: p.bestTimeSlot,
-    })),
-    weather: context.weather || null,
-    expensesEstimate: context.expensesEstimate || null,
-    activePlan: context.activePlan
-      ? {
-          id: String(context.activePlan._id),
-          destination: context.activePlan.destination,
-          checkIn: context.activePlan.checkIn,
-          checkOut: context.activePlan.checkOut,
-          days: (context.activePlan.days || []).map((d) => ({
-            day: d.day,
-            date: d.date,
-            items: (d.items || []).map((i) => ({ title: i.title, time: i.time, category: i.category })),
-          })),
+      for (const tc of toolCalls) {
+        const fnName = tc?.function?.name;
+        let fnArgs = {};
+        try {
+          fnArgs = tc?.function?.arguments ? JSON.parse(tc.function.arguments) : {};
+        } catch {
+          fnArgs = {};
         }
-      : null,
-  };
+        collector.toolsUsed.push(fnName);
 
-  const chatHistory = (Array.isArray(history) ? history : [])
-    .slice(-6)
-    .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.text === "string")
-    .map((m) => ({ role: m.role, content: m.text.slice(0, 600) }));
+        let toolResult;
+        try {
+          toolResult = await executeTool(fnName, fnArgs, collector);
+        } catch (toolErr) {
+          toolResult = { error: toolErr.message || "Tool execution failed." };
+        }
 
-  const parsed = await callGroqChat({
-    jsonMode: true,
-    temperature: 0.35,
-    maxTokens: 700,
-    messages: [
-      { role: "system", content: systemPrompt },
-      { role: "system", content: `LIVE_CONTEXT: ${JSON.stringify(compactContext)}` },
-      ...chatHistory,
-      { role: "user", content: message },
-    ],
-  });
+        messages.push({
+          role: "tool",
+          tool_call_id: tc.id,
+          content: JSON.stringify(toolResult),
+        });
+      }
+    }
 
-  if (!parsed || typeof parsed.reply !== "string") {
-    return buildGroundedChatFallback({ message, context });
+    // Final synthesis pass if 4 tool rounds elapsed without plain text reply
+    const finalResp = await client.chat.completions.create({
+      model,
+      messages,
+      temperature: 0.35,
+      max_tokens: 900,
+    });
+    const finalText = (finalResp?.choices?.[0]?.message?.content || "").trim();
+    if (!finalText) {
+      throw new GroqConciergeError(502, "GROQ_EMPTY_RESPONSE", "Unable to finalize response from Groq AI.");
+    }
+    return {
+      reply: finalText,
+      provider: "groq",
+      model,
+      ...collector,
+    };
+  } catch (err) {
+    throw mapGroqSdkError(err);
   }
-
-  return {
-    reply: parsed.reply.trim(),
-    itineraryAction: parsed.itineraryAction || null,
-    provider: "groq",
-    model: getGroqModel(),
-  };
 }
 
 module.exports = {
+  GroqConciergeError,
   hasGroqKey,
   getGroqModel,
-  callGroqChat,
+  verifyGroqModelAccess,
   enhanceItinerarySummaryWithGroq,
   runTravelChat,
 };
