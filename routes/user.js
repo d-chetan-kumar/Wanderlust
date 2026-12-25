@@ -8,6 +8,10 @@ const Listing = require("../models/listing.js");
 const { setSessionCookie, clearSessionCookie, setFlash, isMemoryMode } = require("../utils/auth.js");
 const memoryStore = require("../utils/memoryStore.js");
 
+function escapeRegex(str) {
+  return String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function normalizeSafeRedirect(redirect) {
   if (typeof redirect === "string" && redirect.startsWith("/") && !redirect.startsWith("//")) {
     return redirect;
@@ -53,10 +57,14 @@ router.post(
 
     let user;
     const now = new Date();
+    const cleanUsername = username.trim();
+    const cleanEmail = email.trim().toLowerCase();
+    const usernameRx = new RegExp(`^${escapeRegex(cleanUsername)}$`, "i");
+
     if (isMemoryMode()) {
       const users = memoryStore.getState().users;
       const existing = users.find(
-        (u) => u.username === username.trim() || u.email === email.trim().toLowerCase()
+        (u) => usernameRx.test(u.username || "") || (u.email || "").toLowerCase() === cleanEmail
       );
       if (existing) {
         if (wantsJson) return res.status(409).json({ error: "Username or email is already registered." });
@@ -67,8 +75,8 @@ router.post(
       const hash = crypto.scryptSync(password, salt, 64).toString("hex");
       user = {
         _id: memoryStore.newRandomId(),
-        username: username.trim(),
-        email: email.trim().toLowerCase(),
+        username: cleanUsername,
+        email: cleanEmail,
         fullName: (fullName || "").trim(),
         passwordSalt: salt,
         passwordHash: hash,
@@ -80,7 +88,7 @@ router.post(
       users.push(user);
     } else {
       const existing = await User.findOne({
-        $or: [{ username: username.trim() }, { email: email.trim().toLowerCase() }],
+        $or: [{ username: usernameRx }, { email: cleanEmail }],
       });
       if (existing) {
         if (wantsJson) return res.status(409).json({ error: "Username or email is already registered." });
@@ -89,8 +97,8 @@ router.post(
       }
 
       user = new User({
-        username: username.trim(),
-        email: email.trim().toLowerCase(),
+        username: cleanUsername,
+        email: cleanEmail,
         fullName: (fullName || "").trim(),
         lastLoginAt: now,
         loginCount: 1,
@@ -129,20 +137,25 @@ router.post(
     const safeRedirect = normalizeSafeRedirect(redirect);
     const wantsJson = req.headers.accept && req.headers.accept.includes("application/json");
     const identifier = (username || "").trim();
+    const idRx = identifier ? new RegExp(`^${escapeRegex(identifier)}$`, "i") : null;
     let user;
     let valid = false;
     if (isMemoryMode()) {
       user = memoryStore
         .getState()
-        .users.find((u) => u.username === identifier || u.email === identifier.toLowerCase());
+        .users.find(
+          (u) =>
+            (idRx && idRx.test(u.username || "")) ||
+            (u.email || "").toLowerCase() === identifier.toLowerCase()
+        );
       if (user) {
         const hash = crypto.scryptSync(password || "", user.passwordSalt, 64);
         const stored = Buffer.from(user.passwordHash, "hex");
         valid = stored.length === hash.length && crypto.timingSafeEqual(stored, hash);
       }
-    } else {
+    } else if (idRx) {
       user = await User.findOne({
-        $or: [{ username: identifier }, { email: identifier.toLowerCase() }],
+        $or: [{ username: idRx }, { email: identifier.toLowerCase() }],
       });
       valid = Boolean(user && user.verifyPassword(password || ""));
     }
@@ -153,11 +166,16 @@ router.post(
       return res.redirect(`/login?redirect=${encodeURIComponent(safeRedirect)}`);
     }
 
-    // Record login activity in MongoDB / memory store
-    user.lastLoginAt = new Date();
-    user.loginCount = Number(user.loginCount || 0) + 1;
+    // Atomically record login activity in MongoDB / memory store
+    const loginNow = new Date();
+    const nextCount = Number(user.loginCount || 0) + 1;
+    user.lastLoginAt = loginNow;
+    user.loginCount = nextCount;
     if (!isMemoryMode()) {
-      await user.save();
+      await User.updateOne(
+        { _id: user._id },
+        { $set: { lastLoginAt: loginNow }, $inc: { loginCount: 1 } }
+      );
     }
 
     setSessionCookie(res, user, req);

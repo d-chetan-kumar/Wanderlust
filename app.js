@@ -82,6 +82,7 @@ async function syncSeedMetadata() {
 let connectPromise = null;
 let seedSynced = false;
 let memoryFallbackLogged = false;
+let lastDbError = null;
 
 function hasValidMongoScheme(url) {
   return typeof url === "string" && /^mongodb(\+srv)?:\/\//i.test(url.trim());
@@ -89,6 +90,7 @@ function hasValidMongoScheme(url) {
 
 async function ensureDbConnected() {
   if (mongoose.connection.readyState === 1) {
+    lastDbError = null;
     return "mongodb";
   }
 
@@ -99,6 +101,7 @@ async function ensureDbConnected() {
     "";
 
   if (process.env.VERCEL && !hasValidMongoScheme(envUrl)) {
+    lastDbError = "MONGO_URL not configured or invalid";
     if (!memoryFallbackLogged) {
       memoryFallbackLogged = true;
       console.warn(
@@ -110,9 +113,10 @@ async function ensureDbConnected() {
 
   if (!connectPromise) {
     connectPromise = mongoose
-      .connect(MONGO_URL, { serverSelectionTimeoutMS: 6000 })
+      .connect(MONGO_URL, { serverSelectionTimeoutMS: 8000 })
       .then(async () => {
         console.log("Connected to MongoDB");
+        lastDbError = null;
         if (!seedSynced) {
           seedSynced = true;
           await syncSeedMetadata();
@@ -121,6 +125,7 @@ async function ensureDbConnected() {
       })
       .catch((err) => {
         connectPromise = null;
+        lastDbError = err && err.message ? err.message : "Connection failed";
         if (process.env.VERCEL) {
           console.warn("MongoDB unreachable on Vercel; falling back to in-memory store:", err.message);
           return "memory";
@@ -160,6 +165,7 @@ app.get("/health", async (req, res) => {
     status: dbReady ? "ok" : process.env.VERCEL ? "ok" : "degraded",
     mode: dbReady ? "mongodb" : "memory-fallback",
     db: dbReady ? "connected" : "disconnected",
+    ...(dbReady || !lastDbError ? {} : { dbIssue: lastDbError }),
     uptime: Math.round(process.uptime()),
   });
 });
@@ -170,6 +176,7 @@ app.use((req, res, next) => {
   res.locals.success = null;
   res.locals.error = null;
   res.locals.wishlistIds = [];
+  res.locals.dbConnected = mongoose.connection.readyState === 1;
   res.locals.currentPath = req.path || "/listings";
   res.locals.searchQuery = "";
   res.locals.activeCategory = "";
@@ -180,6 +187,7 @@ app.use((req, res, next) => {
 app.use(async (req, res, next) => {
   try {
     await ensureDbConnected();
+    res.locals.dbConnected = mongoose.connection.readyState === 1;
     next();
   } catch (err) {
     next(err);
