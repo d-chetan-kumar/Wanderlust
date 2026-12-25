@@ -36,7 +36,7 @@ function escapeRegex(str) {
   return String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function summarizeListing(item) {
+function summarizeListing(item, includeFull = false) {
   const reviews = item.reviews || [];
   const reviewCount = reviews.length;
   const avgRating = reviewCount
@@ -45,7 +45,7 @@ function summarizeListing(item) {
   const defaultImg =
     "https://images.unsplash.com/photo-1625505826533-5c80aca7d157?auto=format&fit=crop&w=1200&q=80";
 
-  return {
+  const base = {
     _id: String(item._id),
     title: item.title,
     location: item.location || "",
@@ -54,13 +54,26 @@ function summarizeListing(item) {
     price: Number(item.price || 0),
     maxGuests: Number(item.maxGuests || 2),
     bedrooms: Number(item.bedrooms ?? 1),
+    beds: Number(item.beds || 1),
     bathrooms: Number(item.bathrooms || 1),
-    amenities: (item.amenities || []).slice(0, 6),
+    amenities: (item.amenities || []).slice(0, includeFull ? 12 : 6),
     imageUrl: (item.image && item.image.url) || defaultImg,
     avgRating,
     reviewCount,
     url: `/listings/${item._id}`,
   };
+
+  if (includeFull) {
+    base.description = item.description || "";
+    base.hostName = item.hostName || "Wanderlust Host";
+    base.geometry = item.geometry || null;
+    base.reviews = reviews.slice(0, 6).map((r) => ({
+      rating: r.rating,
+      comment: r.comment,
+      authorName: r.authorName || "Verified Guest",
+    }));
+  }
+  return base;
 }
 
 async function fetchCatalogListings() {
@@ -68,7 +81,7 @@ async function fetchCatalogListings() {
     return memoryStore.getState().listings.map((raw) => memoryStore.populateListing(raw));
   }
   return Listing.find({})
-    .populate({ path: "reviews", select: "rating" })
+    .populate({ path: "reviews", select: "rating comment authorName" })
     .lean();
 }
 
@@ -130,6 +143,20 @@ function computeStayQuote(nightlyRate, nightsCount) {
   };
 }
 
+function compactListingForLlm(s) {
+  return {
+    id: s._id,
+    title: s.title,
+    loc: [s.location, s.country].filter(Boolean).join(", "),
+    cat: s.category,
+    price: s.price,
+    guests: s.maxGuests,
+    ...(s.avgRating != null ? { rating: s.avgRating } : {}),
+    ...(s.availableForDates != null ? { avail: s.availableForDates } : {}),
+    ...(s.quote ? { totalInr: s.quote.totalPrice, nights: s.quote.nights } : {}),
+  };
+}
+
 function createToolExecutor({ req, activePlan, focusedListing }) {
   const todayStr = getTodayStr();
   let cachedCatalog = null;
@@ -171,6 +198,70 @@ function createToolExecutor({ req, activePlan, focusedListing }) {
 
   return async function executeTool(name, args = {}, collector) {
     switch (name) {
+      case "get_all_listings": {
+        const catalog = await getCatalog();
+        const sortBy = args.sortBy || "relevance";
+        const all = catalog.map((item) => summarizeListing(item));
+
+        if (sortBy === "price_asc") {
+          all.sort((a, b) => a.price - b.price);
+        } else if (sortBy === "price_desc") {
+          all.sort((a, b) => b.price - a.price);
+        } else if (sortBy === "rating_desc") {
+          all.sort((a, b) => (b.avgRating || 0) - (a.avgRating || 0));
+        }
+
+        const categoriesSummary = {};
+        const destinationsSet = new Set();
+        for (const item of all) {
+          categoriesSummary[item.category] = (categoriesSummary[item.category] || 0) + 1;
+          if (item.location || item.country) {
+            destinationsSet.add([item.location, item.country].filter(Boolean).join(", "));
+          }
+        }
+
+        collector.stays = all.slice(0, 6);
+        return {
+          totalListings: all.length,
+          readOnly: true,
+          categoriesSummary,
+          destinations: Array.from(destinationsSet),
+          listings: all.map(compactListingForLlm),
+        };
+      }
+
+      case "get_listing_details": {
+        const catalog = await getCatalog();
+        let match = null;
+        if (args.listingId) {
+          match = catalog.find((l) => String(l._id) === String(args.listingId).trim()) || null;
+        }
+        if (!match && args.title) {
+          const rx = new RegExp(escapeRegex(String(args.title).trim()), "i");
+          match = catalog.find((l) => rx.test(l.title || "") || rx.test(l.location || "")) || null;
+        }
+        if (!match && focusedListing) {
+          match = catalog.find((l) => String(l._id) === String(focusedListing._id)) || focusedListing;
+        }
+        if (!match) {
+          return { error: "Listing not found. Call get_all_listings or search_listings to see valid stays." };
+        }
+
+        const full = summarizeListing(match, true);
+        const avail = await getListingAvailability(match._id);
+        collector.stays = [full];
+        return {
+          readOnly: true,
+          listing: full,
+          availability: {
+            today: avail.today,
+            bookedDates: avail.bookedDates,
+            heldDates: avail.heldDates,
+            exclusiveCheckoutRule: "Checkout date is exclusive.",
+          },
+        };
+      }
+
       case "search_listings": {
         const catalog = await getCatalog();
         const dest = String(args.destination || "").trim();
@@ -182,6 +273,7 @@ function createToolExecutor({ req, activePlan, focusedListing }) {
         const minPrice = args.minPrice != null ? Math.max(0, Number(args.minPrice)) : null;
         const maxPrice = args.maxPrice != null ? Math.max(0, Number(args.maxPrice)) : null;
         const sortBy = args.sortBy || "relevance";
+        const limit = args.limit ? Math.max(1, Math.min(35, Number(args.limit))) : 20;
 
         const rawIn = toDateStr(args.checkIn);
         const rawOut = toDateStr(args.checkOut);
@@ -243,18 +335,20 @@ function createToolExecutor({ req, activePlan, focusedListing }) {
             summary.upcomingBookedNightsCount = (availInfo.bookedDates || []).length + (availInfo.heldDates || []).length;
           }
           results.push(summary);
-          if (results.length >= 6) break;
+          if (results.length >= limit) break;
         }
 
         if (results.length) {
-          collector.stays = results.slice(0, 4);
+          collector.stays = results.slice(0, 6);
         }
 
-        const sampleDestinations = Array.from(
+        const allDestinations = Array.from(
           new Set(catalog.map((l) => `${l.location}, ${l.country}`).filter(Boolean))
-        ).slice(0, 12);
+        );
 
         return {
+          readOnly: true,
+          totalCatalogCount: catalog.length,
           totalMatched: results.length,
           availabilityCheckedForDates: Boolean(nights),
           requestedCriteria: {
@@ -270,8 +364,8 @@ function createToolExecutor({ req, activePlan, focusedListing }) {
             needsDates: !nights,
             needsGuests: !guests,
           },
-          listings: results,
-          availableCatalogDestinations: results.length === 0 || !dest ? sampleDestinations : undefined,
+          listings: results.map(compactListingForLlm),
+          availableCatalogDestinations: results.length === 0 || !dest ? allDestinations : undefined,
         };
       }
 

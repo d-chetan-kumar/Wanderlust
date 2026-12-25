@@ -98,12 +98,12 @@ function mapGroqSdkError(err) {
       "Groq API authentication failed on the server. Please verify GROQ_API_KEY."
     );
   }
-  if (err instanceof Groq.RateLimitError) {
-    console.warn("[Groq Rate Limit]", err.status, err.message);
+  if (err instanceof Groq.RateLimitError || err?.status === 413) {
+    console.warn("[Groq Rate/Token Limit]", err.status, err.message);
     return new GroqConciergeError(
       429,
       "GROQ_RATE_LIMIT",
-      "AI Concierge is temporarily rate-limited by Groq. Please wait a few seconds and ask again."
+      "AI Concierge hit the Groq per-minute rate or token limit. Please wait a few seconds or ask a shorter question."
     );
   }
   if (err instanceof Groq.NotFoundError || err instanceof Groq.BadRequestError) {
@@ -145,9 +145,41 @@ const CONCIERGE_TOOLS = [
   {
     type: "function",
     function: {
+      name: "get_all_listings",
+      description:
+        "Read-only tool that returns the COMPLETE catalog of all Wanderlust listings from the database (titles, locations, categories, prices, capacities, ratings, links, and amenities). Use when asked to list all properties, browse the whole catalog, compare destinations, or count listings.",
+      parameters: {
+        type: "object",
+        properties: {
+          sortBy: {
+            type: ["string", "null"],
+            description: "Optional sort: relevance, price_asc, price_desc, or rating_desc.",
+          },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_listing_details",
+      description:
+        "Read-only tool to inspect full details for a single Wanderlust property by ID or title, including description, amenities, host name, guest reviews, coordinates, and booked/held calendar dates.",
+      parameters: {
+        type: "object",
+        properties: {
+          listingId: { type: ["string", "null"], description: "24-char listing ID." },
+          title: { type: ["string", "null"], description: "Property title or location substring." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "search_listings",
       description:
-        "Search Wanderlust's real MongoDB accommodation listings by destination, category, budget/price range, guest capacity, and optional check-in/checkout dates (verifies live per-night Inventory availability).",
+        "Read-only search of Wanderlust's MongoDB accommodation listings by destination, category, budget/price range, guest capacity, and optional check-in/checkout dates (verifies live per-night Inventory availability).",
       parameters: {
         type: "object",
         properties: {
@@ -168,6 +200,10 @@ const CONCIERGE_TOOLS = [
           sortBy: {
             type: ["string", "null"],
             description: "One of: relevance, price_asc, price_desc, rating_desc. Use 'price_asc' for budget stays or 'rating_desc' for top-rated recommendations.",
+          },
+          limit: {
+            type: ["number", "null"],
+            description: "Maximum listings to return (default 30, max 50).",
           },
         },
       },
@@ -398,21 +434,28 @@ Auth status: ${pageContext.authenticated ? `Logged in as @${pageContext.username
 ${pageContext.currentListing ? `User is currently viewing listing: ${JSON.stringify(pageContext.currentListing)}` : ""}
 ${pageContext.activePlan ? `User has active itinerary open: ${JSON.stringify(pageContext.activePlan)}` : ""}
 
-CRITICAL GROUNDING & MANDATORY TOOL RULES:
-1. You do NOT know live weather, Wanderlust property records, availability, nearby OSM places, or exact INR quotes from memory. Whenever a user asks about stays/rooms/hotels, availability, weather, nearby places/attractions, trip cost/budget/estimates, bookings, or itineraries, you MUST call the corresponding tool(s) FIRST (you can call multiple tools in parallel, e.g. both get_weather and estimate_trip_expenses). Never answer live travel queries without calling tools first!
-2. NEVER invent property titles, nightly prices, ratings, availability, or addresses. ALWAYS call search_listings or check_listing_availability to inspect actual Wanderlust database records.
-3. When the user wants to book a room or stay recommendations:
-   - Always call search_listings first (pass any destination, category, maxPrice, guests, or dates they mentioned; or call without destination so you see top real stays across Wanderlust).
-   - If destination, check-in/checkout dates, guest count, or budget are missing, share helpful initial options/locations if relevant AND naturally ask follow-up questions for the missing details (e.g., destination, check-in & checkout dates, guests, approximate budget).
-   - If checkIn & checkOut are provided, ONLY recommend stays where availableForDates is true! Include real prices in INR (₹), ratings, location, and clickable Wanderlust links (/listings/<id>).
-   - If no properties in the database match the user's exact request (e.g., an unlisted city or overly tight price/guests filter), state honestly that no matching Wanderlust listing was found right now and suggest relaxing filters or trying available destinations returned by the tool.
-4. For weather, attractions, expenses, and itineraries:
-   - Call get_weather (Open-Meteo), get_nearby_places (OpenStreetMap + Wikipedia), estimate_trip_expenses, or generate_itinerary.
-   - Whenever the user asks about trip cost, expenses, or budget, ALWAYS call estimate_trip_expenses so exact 12% service fee + 18% GST and structured expense breakdowns are returned.
-   - Resolve relative dates like "next weekend" or "tomorrow" using Today's date (${pageContext.todayStr}).
-   - In expense answers, clearly separate confirmed/quoted Accommodation (base stay + 12% service fee + 18% GST) from Estimated Food, Transport, and Activities.
-   - If user asks to modify or save an itinerary while logged out, inform them clearly that they need to log in first (without claiming it was saved).
-5. Keep replies clear, conversational, well-structured, and concise (avoid giant Markdown tables).`;
+CRITICAL GROUNDING, READ-ONLY & FORMATTING RULES:
+1. MANDATORY LIVE TOOL USE: You do NOT know live weather, Wanderlust property records, availability, nearby OSM places, or exact INR quotes from memory. Whenever a user asks about stays/rooms/catalog/reviews, availability, weather, nearby places/attractions, trip cost/budget/estimates, bookings, or itineraries, you MUST call the corresponding tool(s) FIRST (e.g. get_all_listings, get_listing_details, search_listings, check_listing_availability, get_weather, get_nearby_places, estimate_trip_expenses, generate_itinerary, get_user_trips_and_plans).
+2. STRICT READ-ONLY POLICY ON LISTINGS: You have ONLY read access to listings and reviews in the database—NEVER attempt to create, edit, or delete listings. If a user asks you to create, modify, or delete a listing, politely explain you only have read access and direct them to the "Add your listing" or "Edit listing" pages.
+3. NEVER invent property titles, nightly prices, ratings, availability, or addresses. When user wants full catalog info, call get_all_listings; when inspecting one property's full description/reviews/amenities/dates, call get_listing_details.
+4. When the user wants room or stay recommendations (even a general request like "I want to book a room. Suggest some good places."):
+   - ALWAYS call search_listings or get_all_listings FIRST before replying — NEVER ask follow-up questions alone without first calling the tool to see actual Wanderlust properties and destinations (never guess cities like Paris or Goa unless they appear in the tool output!).
+   - Recommend real stays returned by the tool AND naturally ask concise follow-up questions for missing dates, guest count, or budget.
+   - If checkIn & checkOut are provided, ONLY recommend stays where availableForDates is true! Include real prices in INR (₹), ratings, location, and clickable Wanderlust links ([Title](/listings/<id>)).
+   - If no properties match exact filters, state that honestly and suggest relaxing filters or trying available destinations returned by the tool.
+5. For weather, attractions, expenses, and itineraries:
+   - Call get_weather, get_nearby_places, estimate_trip_expenses, or generate_itinerary.
+   - Whenever trip cost, expenses, or budget is asked, ALWAYS call estimate_trip_expenses so exact 12% service fee + 18% GST and structured expense breakdowns are returned.
+   - Separate confirmed/quoted Accommodation (base + 12% service fee + 18% GST) clearly from Estimated Food, Transport, and Activities.
+   - If user asks to save/modify an itinerary while logged out, inform them clearly to log in first.
+6. CLEAN ALIGNMENT & ZERO PIPE-TABLE CLUTTER (EXTREMELY IMPORTANT):
+   - NEVER use Markdown pipe tables (| Col | Col | or |---|---|) and NEVER output raw HTML tags like <br>. Wide pipe tables wrap into broken, misaligned rows inside the chat drawer.
+   - Format every answer using cleanly aligned, easy-to-read sections:
+     • Use short bold section headers (e.g., **Top Available Stays**).
+     • Use a clean numbered or bulleted list where every property or detail follows one consistent scannable pattern:
+       1. **[Property Title](/listings/<id>)** — Location, Country
+          Price: ₹X/night · Guests: Up to Y · Category: Z
+     • Keep spacing uniform (one blank line between sections, no messy inline pipes across multiple columns, and concise wording so every line reads smoothly).`;
 
   const priorMessages = (Array.isArray(history) ? history : [])
     .slice(-8)

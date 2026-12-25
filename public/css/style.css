@@ -1049,8 +1049,8 @@ body {
   position: fixed;
   right: 20px;
   bottom: 76px;
-  width: min(390px, calc(100vw - 24px));
-  max-height: min(560px, calc(100vh - 110px));
+  width: min(460px, calc(100vw - 24px));
+  max-height: min(600px, calc(100vh - 108px));
   background: #fff;
   border: 1px solid var(--wl-border);
   border-radius: 18px;
@@ -1070,23 +1070,24 @@ body {
 }
 
 .wl-chatbot-messages {
-  padding: 12px;
+  padding: 14px;
   overflow-y: auto;
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   gap: 10px;
   background: #fafafa;
-  min-height: 220px;
+  min-height: 240px;
 }
 
 .wl-chat-msg {
-  max-width: 88%;
-  padding: 9px 12px;
-  border-radius: 12px;
+  max-width: 94%;
+  padding: 10px 13px;
+  border-radius: 13px;
   font-size: 0.84rem;
-  line-height: 1.45;
-  white-space: pre-wrap;
+  line-height: 1.5;
+  white-space: normal;
+  word-break: break-word;
 }
 
 .wl-chat-msg.bot {
@@ -1100,6 +1101,7 @@ body {
   align-self: flex-end;
   background: var(--wl-ink);
   color: #fff;
+  white-space: pre-wrap;
 }
 
 .wl-chat-msg.error {
@@ -1107,6 +1109,84 @@ body {
   background: #fef2f2;
   border: 1px solid #fecaca;
   color: #991b1b;
+}
+
+.wl-chat-body p {
+  margin: 0 0 8px 0;
+}
+
+.wl-chat-body p:last-child {
+  margin-bottom: 0;
+}
+
+.wl-chat-heading {
+  font-weight: 700;
+  font-size: 0.88rem;
+  color: var(--wl-ink);
+  margin: 8px 0 4px 0;
+}
+
+.wl-chat-heading:first-child {
+  margin-top: 0;
+}
+
+.wl-chat-list {
+  margin: 4px 0 8px 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wl-chat-list:last-child {
+  margin-bottom: 0;
+}
+
+.wl-chat-divider {
+  border: 0;
+  border-top: 1px solid #ebebeb;
+  margin: 8px 0;
+}
+
+.wl-chat-inline-link {
+  color: var(--wl-coral);
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.wl-chat-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin: 8px 0;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.wl-chat-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.76rem;
+  text-align: left;
+}
+
+.wl-chat-table th {
+  background: #f8fafc;
+  font-weight: 700;
+  color: var(--wl-ink);
+  padding: 6px 9px;
+  border-bottom: 1px solid #e5e7eb;
+  white-space: nowrap;
+}
+
+.wl-chat-table td {
+  padding: 6px 9px;
+  border-bottom: 1px solid #f1f5f9;
+  vertical-align: top;
+}
+
+.wl-chat-table tr:last-child td {
+  border-bottom: 0;
 }
 
 .wl-chat-stays-grid {

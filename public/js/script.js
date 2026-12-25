@@ -891,11 +891,128 @@
       .replace(/"/g, "&quot;");
   }
 
+  function formatInlineChatMd(escapedLine) {
+    return escapedLine
+      .replace(/&lt;br\s*\/?&gt;/gi, "<br>")
+      .replace(/\[([^\]]+)\]\((\/[^\s)]+)\)/g, '<a href="$2" class="wl-chat-inline-link">$1</a>')
+      .replace(/(^|[\s(])(\/listings\/[a-fA-F0-9]{24})(?=$|[\s).,;])/g, '$1<a href="$2" class="wl-chat-inline-link">$2</a>')
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/`([^`]+)`/g, '<code class="px-1 bg-light rounded">$1</code>');
+  }
+
+  function formatBotReplyHtml(rawText) {
+    const escaped = escapeChatHtml(rawText).replace(/\r\n/g, "\n");
+    const lines = escaped.split("\n");
+    const blocks = [];
+    let i = 0;
+
+    while (i < lines.length) {
+      const line = lines[i].trim();
+      if (!line) {
+        i++;
+        continue;
+      }
+
+      // Horizontal divider
+      if (/^-{3,}$/.test(line)) {
+        blocks.push('<hr class="wl-chat-divider" />');
+        i++;
+        continue;
+      }
+
+      // Markdown heading (# / ## / ###)
+      const hMatch = line.match(/^#{1,4}\s+(.+)$/);
+      if (hMatch) {
+        blocks.push(`<div class="wl-chat-heading">${formatInlineChatMd(hMatch[1])}</div>`);
+        i++;
+        continue;
+      }
+
+      // Markdown pipe table block
+      if (line.includes("|") && i + 1 < lines.length && /^\|?[\s:|-]+\|[\s:|-]*$/.test(lines[i + 1].trim())) {
+        const parseRow = (rowStr) =>
+          rowStr
+            .trim()
+            .replace(/^\|/, "")
+            .replace(/\|$/, "")
+            .split("|")
+            .map((c) => formatInlineChatMd(c.trim()));
+
+        const headers = parseRow(line);
+        i += 2; // skip header + separator
+        const bodyRows = [];
+        while (i < lines.length && lines[i].trim().includes("|")) {
+          bodyRows.push(parseRow(lines[i]));
+          i++;
+        }
+        const ths = headers.map((h) => `<th>${h}</th>`).join("");
+        const trs = bodyRows
+          .map((cols) => `<tr>${cols.map((c) => `<td>${c}</td>`).join("")}</tr>`)
+          .join("");
+        blocks.push(`<div class="wl-chat-table-wrap"><table class="wl-chat-table"><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div>`);
+        continue;
+      }
+
+      // Unordered list (- , * , • )
+      if (/^(?:-|\*|•)\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length && /^(?:-|\*|•)\s+/.test(lines[i].trim())) {
+          items.push(`<li>${formatInlineChatMd(lines[i].trim().replace(/^(?:-|\*|•)\s+/, ""))}</li>`);
+          i++;
+        }
+        blocks.push(`<ul class="wl-chat-list">${items.join("")}</ul>`);
+        continue;
+      }
+
+      // Ordered list (1. , 2. )
+      if (/^\d+\.\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length) {
+          const cur = lines[i].trim();
+          if (/^\d+\.\s+/.test(cur)) {
+            items.push(`<li>${formatInlineChatMd(cur.replace(/^\d+\.\s+/, ""))}</li>`);
+            i++;
+          } else if (cur && !/^(?:#{1,4}\s|-{3,}$|\|)/.test(cur) && lines[i].startsWith("  ")) {
+            // Indented continuation line inside numbered item
+            if (items.length) {
+              items[items.length - 1] = items[items.length - 1].replace(
+                /<\/li>$/,
+                `<br><span class="text-muted">${formatInlineChatMd(cur)}</span></li>`
+              );
+            }
+            i++;
+          } else {
+            break;
+          }
+        }
+        blocks.push(`<ol class="wl-chat-list">${items.join("")}</ol>`);
+        continue;
+      }
+
+      // Standard paragraph (collect consecutive plain lines)
+      const pLines = [];
+      while (
+        i < lines.length &&
+        lines[i].trim() &&
+        !/^(?:#{1,4}\s|-{3,}$|(?:-|\*|•)\s+|\d+\.\s+)/.test(lines[i].trim()) &&
+        !(lines[i].includes("|") && i + 1 < lines.length && /^\|?[\s:|-]+\|/.test(lines[i + 1].trim()))
+      ) {
+        pLines.push(formatInlineChatMd(lines[i].trim()));
+        i++;
+      }
+      if (pLines.length) {
+        blocks.push(`<p>${pLines.join("<br>")}</p>`);
+      }
+    }
+
+    return `<div class="wl-chat-body">${blocks.join("")}</div>`;
+  }
+
   function appendChatBubble(role, text, extraData = null, isError = false) {
     if (!chatMessages) return null;
     const div = document.createElement("div");
     div.className = `wl-chat-msg ${role === "user" ? "user" : isError ? "error" : "bot"}`;
-    let html = `<div>${escapeChatHtml(text)}</div>`;
+    let html = role === "user" ? `<div>${escapeChatHtml(text)}</div>` : formatBotReplyHtml(text);
 
     if (extraData && role === "bot" && !isError) {
       // Weather & Attraction pills
@@ -940,7 +1057,7 @@
       // Real DB-Backed Stay Cards
       if (Array.isArray(extraData.stays) && extraData.stays.length) {
         const stayCards = extraData.stays
-          .slice(0, 3)
+          .slice(0, 6)
           .map((s) => {
             const img = escapeChatHtml(
               s.imageUrl || "https://images.unsplash.com/photo-1625505826533-5c80aca7d157?auto=format&fit=crop&w=600&q=60"
@@ -1068,6 +1185,8 @@
       });
     }
   }
+
+  window.__wlReady = true;
 
   // Optional instant section focus for deep links & screenshot verification
   const focusParam = new URLSearchParams(window.location.search).get("focus");
