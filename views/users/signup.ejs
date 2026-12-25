@@ -24,6 +24,11 @@
           <input type="hidden" name="redirect" value="<%= typeof redirect !== 'undefined' ? redirect : '/listings' %>">
 
           <div class="mb-3">
+            <label for="fullName" class="form-label fw-semibold">Full Name <span class="text-muted fw-normal small">(optional)</span></label>
+            <input type="text" id="fullName" name="fullName" class="form-control rounded-3 py-2" placeholder="Your full name" />
+          </div>
+
+          <div class="mb-3">
             <label for="username" class="form-label fw-semibold">Username</label>
             <input type="text" id="username" name="username" class="form-control rounded-3 py-2" placeholder="Choose a username" required />
             <div class="invalid-feedback">Username is required.</div>

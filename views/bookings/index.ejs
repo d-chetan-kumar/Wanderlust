@@ -25,6 +25,38 @@
     </div>
   </div>
 
+  <% if (currUser) { %>
+    <div class="card border rounded-4 p-3 mb-4 bg-white shadow-sm">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+        <div class="d-flex align-items-center gap-3">
+          <div class="rounded-circle bg-dark text-white d-flex align-items-center justify-content-center fw-bold" style="width:44px;height:44px;">
+            <%= currUser.username.charAt(0).toUpperCase() %>
+          </div>
+          <div>
+            <div class="fw-bold">
+              <%= currUser.fullName ? `${currUser.fullName} (@${currUser.username})` : `@${currUser.username}` %>
+            </div>
+            <div class="text-muted small">
+              <%= currUser.email %>
+              <% if (currUser.createdAt) { %>
+                &middot; Member since <%= new Date(currUser.createdAt).toLocaleDateString("en-IN", { month: "short", year: "numeric" }) %>
+              <% } %>
+              <% if (currUser.loginCount) { %>
+                &middot; Sign-ins: <%= currUser.loginCount %>
+              <% } %>
+            </div>
+          </div>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+          <a href="/wishlists" class="btn btn-sm btn-outline-dark rounded-3 fw-semibold">Wishlists (<%= (wishlistIds || []).length %>)</a>
+          <form action="/logout" method="POST" class="m-0">
+            <button type="submit" class="btn btn-sm btn-outline-danger rounded-3 fw-semibold">Log out</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  <% } %>
+
   <% if (!bookings || bookings.length === 0) { %>
     <div class="wl-empty-state text-center py-5 my-4 border rounded-4 p-4 bg-white">
       <div class="wl-empty-icon mb-3"><i class="fa-solid fa-suitcase-rolling"></i></div>

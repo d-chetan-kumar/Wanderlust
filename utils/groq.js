@@ -1,7 +1,15 @@
 const Groq = require("groq-sdk");
 
-const DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile";
+const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
+const MODEL_CANDIDATES = [
+  "openai/gpt-oss-120b",
+  "qwen/qwen3.8-27b",
+  "openai/gpt-oss-20b",
+  "llama-3.3-70b-versatile",
+  "llama-3.1-8b-instant",
+];
 let missingKeyWarned = false;
+let resolvedModelCache = null;
 
 class GroqConciergeError extends Error {
   constructor(statusCode, code, userMessage, detail = "") {
@@ -24,6 +32,36 @@ function hasGroqKey() {
 
 function getGroqModel() {
   return (process.env.GROQ_MODEL || DEFAULT_GROQ_MODEL).trim();
+}
+
+async function resolveSupportedModel(client) {
+  const configured = getGroqModel();
+  if (
+    resolvedModelCache &&
+    resolvedModelCache.configured === configured &&
+    Date.now() - resolvedModelCache.ts < 10 * 60 * 1000
+  ) {
+    return resolvedModelCache.model;
+  }
+  try {
+    const list = await client.models.list();
+    const available = new Set((list?.data || []).filter((m) => m.active !== false).map((m) => m.id));
+    if (available.has(configured)) {
+      resolvedModelCache = { configured, model: configured, ts: Date.now() };
+      return configured;
+    }
+    const fallback = MODEL_CANDIDATES.find((m) => available.has(m));
+    if (fallback) {
+      console.warn(
+        `[Wanderlust AI Concierge] Model "${configured}" is not enabled on this Groq account; automatically selecting supported model "${fallback}".`
+      );
+      resolvedModelCache = { configured, model: fallback, ts: Date.now() };
+      return fallback;
+    }
+  } catch {
+    // Let the actual chat call surface auth/rate/network errors cleanly
+  }
+  return configured;
 }
 
 function createGroqClient() {
@@ -114,36 +152,22 @@ const CONCIERGE_TOOLS = [
         type: "object",
         properties: {
           destination: {
-            type: "string",
-            description: "City, region, or country (e.g. 'Malibu', 'Florence', 'Tokyo', 'Goa'). Leave empty to browse all top stays.",
+            type: ["string", "null"],
+            description: "City, region, or country (e.g. 'Malibu', 'Florence', 'Tokyo', 'Goa'). Leave null/empty to browse all top stays.",
           },
           category: {
-            type: "string",
-            enum: [
-              "Trending",
-              "Beachfront",
-              "Rooms",
-              "Iconic Cities",
-              "Mountains",
-              "Amazing Pools",
-              "Castles",
-              "Camping",
-              "Farms",
-              "Arctic",
-              "Domes",
-              "Boats",
-            ],
-            description: "Stay category filter if user asks for beach/resort, room, mountain/cabin, city/loft, villa/castle, pool, camping, etc.",
+            type: ["string", "null"],
+            description:
+              "Optional stay category from: Trending, Beachfront, Rooms, Iconic Cities, Mountains, Amazing Pools, Castles, Camping, Farms, Arctic, Domes, Boats. Only set if the user specifically requests a type. Leave null/empty for general requests like 'book a room'.",
           },
-          minPrice: { type: "number", description: "Minimum nightly rate in INR (₹)." },
-          maxPrice: { type: "number", description: "Maximum nightly rate in INR (₹)." },
-          guests: { type: "number", description: "Minimum guest capacity required." },
-          checkIn: { type: "string", description: "Check-in date YYYY-MM-DD (must be today or future)." },
-          checkOut: { type: "string", description: "Exclusive checkout date YYYY-MM-DD (must be after checkIn)." },
+          minPrice: { type: ["number", "null"], description: "Minimum nightly rate in INR (₹)." },
+          maxPrice: { type: ["number", "null"], description: "Maximum nightly rate in INR (₹)." },
+          guests: { type: ["number", "null"], description: "Minimum guest capacity required." },
+          checkIn: { type: ["string", "null"], description: "Check-in date YYYY-MM-DD (must be today or future)." },
+          checkOut: { type: ["string", "null"], description: "Exclusive checkout date YYYY-MM-DD (must be after checkIn)." },
           sortBy: {
-            type: "string",
-            enum: ["relevance", "price_asc", "price_desc", "rating_desc"],
-            description: "Use 'price_asc' for budget stays or 'rating_desc' for top-rated recommendations.",
+            type: ["string", "null"],
+            description: "One of: relevance, price_asc, price_desc, rating_desc. Use 'price_asc' for budget stays or 'rating_desc' for top-rated recommendations.",
           },
         },
       },
@@ -161,7 +185,7 @@ const CONCIERGE_TOOLS = [
           listingId: { type: "string", description: "The 24-char listing ID." },
           checkIn: { type: "string", description: "Check-in date YYYY-MM-DD." },
           checkOut: { type: "string", description: "Exclusive checkout date YYYY-MM-DD." },
-          guests: { type: "number", description: "Guest count." },
+          guests: { type: ["number", "null"], description: "Guest count." },
         },
         required: ["listingId", "checkIn", "checkOut"],
       },
@@ -176,14 +200,14 @@ const CONCIERGE_TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          destination: { type: "string", description: "City or location name." },
-          listingId: { type: "string", description: "Optional Wanderlust listing ID." },
+          destination: { type: ["string", "null"], description: "City or location name." },
+          listingId: { type: ["string", "null"], description: "Optional Wanderlust listing ID." },
           interests: {
-            type: "array",
+            type: ["array", "null"],
             items: { type: "string" },
             description: "Interest IDs or labels (adventure, historical, beaches, shopping, food, spiritual).",
           },
-          maxDistanceKm: { type: "number", description: "Search radius in km (1 to 15)." },
+          maxDistanceKm: { type: ["number", "null"], description: "Search radius in km (1 to 15)." },
         },
       },
     },
@@ -197,8 +221,8 @@ const CONCIERGE_TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          destination: { type: "string", description: "City or destination name." },
-          listingId: { type: "string", description: "Optional listing ID." },
+          destination: { type: ["string", "null"], description: "City or destination name." },
+          listingId: { type: ["string", "null"], description: "Optional listing ID." },
         },
       },
     },
@@ -212,11 +236,11 @@ const CONCIERGE_TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          destination: { type: "string" },
-          listingId: { type: "string" },
-          nights: { type: "number" },
-          guests: { type: "number" },
-          budgetTier: { type: "string", enum: ["budget", "moderate", "luxury"] },
+          destination: { type: ["string", "null"] },
+          listingId: { type: ["string", "null"] },
+          nights: { type: ["number", "null"] },
+          guests: { type: ["number", "null"] },
+          budgetTier: { type: ["string", "null"], description: "Optional: budget, moderate, or luxury." },
         },
       },
     },
@@ -231,20 +255,20 @@ const CONCIERGE_TOOLS = [
         type: "object",
         properties: {
           destination: { type: "string", description: "Trip destination." },
-          checkIn: { type: "string", description: "Check-in YYYY-MM-DD." },
-          checkOut: { type: "string", description: "Checkout YYYY-MM-DD." },
-          nights: { type: "number", description: "Number of days/nights if exact dates weren't provided (default 3)." },
-          guests: { type: "number" },
-          budget: { type: "number", description: "Total budget in INR." },
-          pace: { type: "string", enum: ["Relaxed", "Moderate", "Packed"] },
+          checkIn: { type: ["string", "null"], description: "Check-in YYYY-MM-DD." },
+          checkOut: { type: ["string", "null"], description: "Checkout YYYY-MM-DD." },
+          nights: { type: ["number", "null"], description: "Number of days/nights if exact dates weren't provided (default 3)." },
+          guests: { type: ["number", "null"] },
+          budget: { type: ["number", "null"], description: "Total budget in INR." },
+          pace: { type: ["string", "null"], description: "One of: Relaxed, Moderate, Packed." },
           interests: {
-            type: "array",
+            type: ["array", "null"],
             items: { type: "string" },
             description: "Interests: adventure, historical, beaches, shopping, food, spiritual.",
           },
-          preferredActivities: { type: "string" },
-          maxDistanceKm: { type: "number" },
-          save: { type: "boolean", description: "Set true to save to user's account (requires login)." },
+          preferredActivities: { type: ["string", "null"] },
+          maxDistanceKm: { type: ["number", "null"] },
+          save: { type: ["boolean", "null"], description: "Set true to save to user's account (requires login)." },
         },
         required: ["destination"],
       },
@@ -268,14 +292,14 @@ const CONCIERGE_TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          planId: { type: "string", description: "Saved TravelPlan ID (optional if activePlan is loaded)." },
+          planId: { type: ["string", "null"], description: "Saved TravelPlan ID (optional if activePlan is loaded)." },
           action: { type: "string", enum: ["add_item", "remove_item"] },
-          dayNumber: { type: "number", description: "1-based day number." },
-          time: { type: "string", description: "24h or HH:MM time slot, e.g. '16:30'." },
-          title: { type: "string", description: "Activity title for add_item." },
-          category: { type: "string", description: "Category label." },
-          notes: { type: "string", description: "Short note." },
-          titleMatch: { type: "string", description: "Title substring to match for remove_item." },
+          dayNumber: { type: ["number", "null"], description: "1-based day number." },
+          time: { type: ["string", "null"], description: "24h or HH:MM time slot, e.g. '16:30'." },
+          title: { type: ["string", "null"], description: "Activity title for add_item." },
+          category: { type: ["string", "null"], description: "Category label." },
+          notes: { type: ["string", "null"], description: "Short note." },
+          titleMatch: { type: ["string", "null"], description: "Title substring to match for remove_item." },
         },
         required: ["action"],
       },
@@ -285,14 +309,16 @@ const CONCIERGE_TOOLS = [
 
 async function verifyGroqModelAccess() {
   const client = createGroqClient();
-  const modelId = getGroqModel();
+  const configured = getGroqModel();
   try {
     const list = await client.models.list();
-    const models = (list?.data || []).map((m) => m.id);
+    const models = (list?.data || []).filter((m) => m.active !== false).map((m) => m.id);
+    const activeModel = await resolveSupportedModel(client);
     return {
       ok: true,
-      configuredModel: modelId,
-      supported: models.includes(modelId),
+      configuredModel: configured,
+      resolvedModel: activeModel,
+      supported: models.includes(configured) || models.includes(activeModel),
       availableModelsCount: models.length,
     };
   } catch (err) {
@@ -309,6 +335,7 @@ async function enhanceItinerarySummaryWithGroq({ destination, days, stays, weath
   let client;
   try {
     client = createGroqClient();
+    const model = await resolveSupportedModel(client);
     const compactDays = days.map((d) => ({
       day: d.day,
       date: d.date,
@@ -317,9 +344,9 @@ async function enhanceItinerarySummaryWithGroq({ destination, days, stays, weath
     }));
 
     const completion = await client.chat.completions.create({
-      model: getGroqModel(),
+      model,
       temperature: 0.3,
-      max_tokens: 450,
+      max_tokens: 1500,
       response_format: { type: "json_object" },
       messages: [
         {
@@ -349,7 +376,7 @@ async function enhanceItinerarySummaryWithGroq({ destination, days, stays, weath
     if (!parsed || typeof parsed.summary !== "string") return null;
 
     return {
-      source: `groq-${getGroqModel()}`,
+      source: `groq-${model}`,
       summary: parsed.summary.trim(),
       dayThemes: Array.isArray(parsed.dayThemes) ? parsed.dayThemes : [],
     };
@@ -362,7 +389,7 @@ async function enhanceItinerarySummaryWithGroq({ destination, days, stays, weath
 
 async function runTravelChat({ message, history = [], pageContext = {}, executeTool }) {
   const client = createGroqClient();
-  const model = getGroqModel();
+  const model = await resolveSupportedModel(client);
 
   const systemPrompt = `You are Wanderlust AI Concierge, a warm, precise, helpful hospitality and travel assistant for Wanderlust (a vacation-stay and travel-planning platform).
 
@@ -371,19 +398,21 @@ Auth status: ${pageContext.authenticated ? `Logged in as @${pageContext.username
 ${pageContext.currentListing ? `User is currently viewing listing: ${JSON.stringify(pageContext.currentListing)}` : ""}
 ${pageContext.activePlan ? `User has active itinerary open: ${JSON.stringify(pageContext.activePlan)}` : ""}
 
-CRITICAL GROUNDING RULES:
-1. NEVER invent property titles, nightly prices, ratings, availability, or addresses. ALWAYS call search_listings or check_listing_availability to inspect actual Wanderlust database records.
-2. When the user wants to book a room or stay recommendations:
+CRITICAL GROUNDING & MANDATORY TOOL RULES:
+1. You do NOT know live weather, Wanderlust property records, availability, nearby OSM places, or exact INR quotes from memory. Whenever a user asks about stays/rooms/hotels, availability, weather, nearby places/attractions, trip cost/budget/estimates, bookings, or itineraries, you MUST call the corresponding tool(s) FIRST (you can call multiple tools in parallel, e.g. both get_weather and estimate_trip_expenses). Never answer live travel queries without calling tools first!
+2. NEVER invent property titles, nightly prices, ratings, availability, or addresses. ALWAYS call search_listings or check_listing_availability to inspect actual Wanderlust database records.
+3. When the user wants to book a room or stay recommendations:
    - Always call search_listings first (pass any destination, category, maxPrice, guests, or dates they mentioned; or call without destination so you see top real stays across Wanderlust).
    - If destination, check-in/checkout dates, guest count, or budget are missing, share helpful initial options/locations if relevant AND naturally ask follow-up questions for the missing details (e.g., destination, check-in & checkout dates, guests, approximate budget).
    - If checkIn & checkOut are provided, ONLY recommend stays where availableForDates is true! Include real prices in INR (₹), ratings, location, and clickable Wanderlust links (/listings/<id>).
    - If no properties in the database match the user's exact request (e.g., an unlisted city or overly tight price/guests filter), state honestly that no matching Wanderlust listing was found right now and suggest relaxing filters or trying available destinations returned by the tool.
-3. For weather, attractions, expenses, and itineraries:
+4. For weather, attractions, expenses, and itineraries:
    - Call get_weather (Open-Meteo), get_nearby_places (OpenStreetMap + Wikipedia), estimate_trip_expenses, or generate_itinerary.
+   - Whenever the user asks about trip cost, expenses, or budget, ALWAYS call estimate_trip_expenses so exact 12% service fee + 18% GST and structured expense breakdowns are returned.
    - Resolve relative dates like "next weekend" or "tomorrow" using Today's date (${pageContext.todayStr}).
    - In expense answers, clearly separate confirmed/quoted Accommodation (base stay + 12% service fee + 18% GST) from Estimated Food, Transport, and Activities.
    - If user asks to modify or save an itinerary while logged out, inform them clearly that they need to log in first (without claiming it was saved).
-4. Keep replies clear, conversational, well-structured, and concise.`;
+5. Keep replies clear, conversational, well-structured, and concise (avoid giant Markdown tables).`;
 
   const priorMessages = (Array.isArray(history) ? history : [])
     .slice(-8)
@@ -419,8 +448,8 @@ CRITICAL GROUNDING RULES:
         messages,
         tools: CONCIERGE_TOOLS,
         tool_choice: "auto",
-        temperature: 0.35,
-        max_tokens: 1100,
+        temperature: 0.15,
+        max_tokens: 1800,
       });
 
       const choice = response?.choices?.[0];
@@ -479,7 +508,7 @@ CRITICAL GROUNDING RULES:
       model,
       messages,
       temperature: 0.35,
-      max_tokens: 900,
+      max_tokens: 1600,
     });
     const finalText = (finalResp?.choices?.[0]?.message?.content || "").trim();
     if (!finalText) {

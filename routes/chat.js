@@ -174,7 +174,10 @@ function createToolExecutor({ req, activePlan, focusedListing }) {
       case "search_listings": {
         const catalog = await getCatalog();
         const dest = String(args.destination || "").trim();
-        const category = CATEGORY_IDS.includes(args.category) ? args.category : "";
+        const rawCategory = String(args.category || "").trim().toLowerCase();
+        const category = rawCategory
+          ? CATEGORY_IDS.find((c) => c.toLowerCase() === rawCategory) || ""
+          : "";
         const guests = args.guests ? Math.max(1, Number(args.guests)) : null;
         const minPrice = args.minPrice != null ? Math.max(0, Number(args.minPrice)) : null;
         const maxPrice = args.maxPrice != null ? Math.max(0, Number(args.maxPrice)) : null;

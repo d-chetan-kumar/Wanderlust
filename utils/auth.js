@@ -186,7 +186,7 @@ async function attachLocals(req, res, next) {
     try {
       const user = isMemoryMode()
         ? memoryStore.getState().users.find((u) => u._id === uid)
-        : await User.findById(uid).select("username email wishlist");
+        : await User.findById(uid).select("username email fullName wishlist lastLoginAt loginCount createdAt");
       if (user) {
         req.user = user;
         req.sessionData = sessionData;
